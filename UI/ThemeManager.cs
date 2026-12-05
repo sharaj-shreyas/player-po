@@ -19,8 +19,21 @@ public sealed record AppTheme(string Name, IReadOnlyDictionary<string, string> C
     /// <summary>One line shown in the theme picker.</summary>
     public string? Description { get; init; }
 
-    public string Get(string slot) =>
-        Colors.TryGetValue(slot, out string? value) ? value : ThemeManager.Midnight.Colors[slot];
+    /// <summary>A colour slot. Optional slots fall back to related ones, everything else to Midnight.</summary>
+    public string Get(string slot)
+    {
+        if (Colors.TryGetValue(slot, out string? value)) return value;
+        return slot switch
+        {
+            "OnAccent" => "#FFFFFF",
+            "ChipChecked" => Get("AccentSoft"),
+            "ChipCheckedText" => Get("Text"),
+            "PillBg" => Get("Card"),
+            "PillBorder" => Get("Border"),
+            "PillText" => Get("Text"),
+            _ => ThemeManager.Midnight.Colors.TryGetValue(slot, out string? fallback) ? fallback : "#FF00FF",
+        };
+    }
 }
 
 /// <summary>
@@ -33,7 +46,12 @@ public static class ThemeManager
     {
         "Bg", "Surface", "Card", "CardHover", "Input", "Border", "Text", "Muted",
         "Accent", "AccentHover", "AccentPressed", "AccentSoft", "ThumbPlaceholder", "Badge", "ScrollThumb",
-        "OnAccent", // text on accent-filled buttons
+        "OnAccent",        // text on accent-filled buttons
+        "ChipChecked",     // selected chip fill (filters, tabs, options)
+        "ChipCheckedText", // text on a selected chip
+        "PillBg",          // secondary buttons: fill (transparent = ghost outline)
+        "PillBorder",      // secondary buttons: outline
+        "PillText",        // secondary buttons: text
     };
 
     public static readonly AppTheme Midnight = Make("Midnight",
@@ -87,6 +105,9 @@ public static class ThemeManager
             "#C03F13", // Badge: Ember Orange stamp
             "#9C958E", // ScrollThumb
             "#E2DEDB") // OnAccent: parchment text on ink
+            .WithColors(
+                ("ChipChecked", "#1D1D1B"), ("ChipCheckedText", "#E2DEDB"),
+                ("PillBg", "#00000000"), ("PillBorder", "#1D1D1B"), ("PillText", "#1D1D1B"))
             with
             {
                 UiFont = "Georgia, Cambria, Times New Roman",
@@ -115,6 +136,9 @@ public static class ThemeManager
             "#AC4F98", // Badge: Magenta Punch
             "#B5B4D8", // ScrollThumb
             "#000000") // OnAccent: black on yellow
+            .WithColors(
+                ("ChipChecked", "#F4ED36"), ("ChipCheckedText", "#000000"),
+                ("PillBg", "#00000000"), ("PillBorder", "#F4ED36"), ("PillText", "#F4ED36"))
             with
             {
                 UiFont = "Segoe UI",
@@ -143,6 +167,9 @@ public static class ThemeManager
             "#D1255C", // Badge: Chili Red
             "#9F531B", // ScrollThumb: Saffron Glow
             "#281006") // OnAccent: Charred Clove on gold
+            .WithColors(
+                ("ChipChecked", "#FAAE33"), ("ChipCheckedText", "#281006"),
+                ("PillBg", "#00000000"), ("PillBorder", "#FAAE33"), ("PillText", "#FAAE33"))
             with
             {
                 UiFont = "Bahnschrift, Segoe UI",
@@ -215,7 +242,7 @@ public static class ThemeManager
         dictionary["DisplayFont"] = new FontFamily(theme.DisplayFont);
         dictionary["CardRadius"] = new CornerRadius(theme.CardRadius);
         dictionary["CardTopRadius"] = new CornerRadius(theme.CardRadius, theme.CardRadius, 0, 0);
-        dictionary["ControlRadius"] = new CornerRadius(theme.ControlRadius);
+        dictionary["ControlRadius"] = theme.ControlRadius; // a double; UI/Corners.cs clamps it per control
 
         var merged = Application.Current.Resources.MergedDictionaries;
         if (merged.Count > 0) merged[0] = dictionary; // [0] is the theme dictionary, [1] the styles
@@ -237,7 +264,7 @@ public static class ThemeManager
             DisplayFont = Midnight.DisplayFont,
             CardRadius = Midnight.CardRadius,
             ControlRadius = Midnight.ControlRadius,
-            Colors = Slots.ToDictionary(s => s, s => Midnight.Colors[s]),
+            Colors = Slots.ToDictionary(s => s, s => Midnight.Get(s)),
         };
         File.WriteAllText(example,
             "// Copy this file, rename it to something.json, change the values, then press Reload in Themes.\n" +
@@ -259,11 +286,19 @@ public static class ThemeManager
         }
     }
 
+    /// <summary>Colours in <see cref="Slots"/> order; slots not given use the fallbacks in AppTheme.Get.</summary>
     private static AppTheme Make(string name, params string[] colors)
     {
         var map = new Dictionary<string, string>();
-        for (int i = 0; i < Slots.Length; i++) map[Slots[i]] = i < colors.Length ? colors[i] : "#FFFFFF";
+        for (int i = 0; i < Slots.Length && i < colors.Length; i++) map[Slots[i]] = colors[i];
         return new AppTheme(name, map);
+    }
+
+    private static AppTheme WithColors(this AppTheme theme, params (string Slot, string Color)[] extra)
+    {
+        var map = new Dictionary<string, string>(theme.Colors);
+        foreach (var (slot, color) in extra) map[slot] = color;
+        return theme with { Colors = map };
     }
 
     private sealed class ThemeFile

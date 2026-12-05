@@ -1,4 +1,5 @@
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:ui="clr-namespace:PlayerPo.UI"
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
 
     <!-- Colours come from the active theme (UI/ThemeManager.cs, default in Themes/Colors.xaml) and are
@@ -16,7 +17,7 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="Button">
-                    <Border x:Name="Bd" CornerRadius="{DynamicResource ControlRadius}" Background="{DynamicResource AccentBrush}" Padding="16,8">
+                    <Border x:Name="Bd" ui:Corners.Radius="{DynamicResource ControlRadius}" Background="{DynamicResource AccentBrush}" Padding="18,8">
                         <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
                     </Border>
                     <ControlTemplate.Triggers>
@@ -123,18 +124,20 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="ToggleButton">
-                    <Border x:Name="Bd" CornerRadius="{DynamicResource ControlRadius}" Padding="14,6" Background="Transparent"
+                    <Border x:Name="Bd" ui:Corners.Radius="{DynamicResource ControlRadius}" Padding="16,7" Background="Transparent"
                             BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1">
                         <ContentPresenter VerticalAlignment="Center"/>
                     </Border>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
                             <Setter TargetName="Bd" Property="Background" Value="{DynamicResource CardBrush}"/>
+                            <Setter Property="Foreground" Value="{DynamicResource TextBrush}"/>
                         </Trigger>
                         <Trigger Property="IsChecked" Value="True">
-                            <Setter TargetName="Bd" Property="Background" Value="{DynamicResource AccentSoftBrush}"/>
+                            <Setter TargetName="Bd" Property="Background" Value="{DynamicResource ChipCheckedBrush}"/>
                             <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
-                            <Setter Property="Foreground" Value="{DynamicResource TextBrush}"/>
+                            <Setter Property="Foreground" Value="{DynamicResource ChipCheckedTextBrush}"/>
+                            <Setter Property="FontWeight" Value="SemiBold"/>
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
@@ -153,7 +156,7 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="RadioButton">
-                    <Border x:Name="Bd" CornerRadius="{DynamicResource ControlRadius}" Padding="10,7" Background="Transparent">
+                    <Border x:Name="Bd" ui:Corners.Radius="{DynamicResource ControlRadius}" Padding="10,7" Background="Transparent">
                         <ContentPresenter HorizontalAlignment="Stretch" VerticalAlignment="Center"/>
                     </Border>
                     <ControlTemplate.Triggers>
@@ -171,7 +174,7 @@
 
     <!-- Pill button (actions inside the player settings panel) -->
     <Style x:Key="PillButton" TargetType="Button">
-        <Setter Property="Foreground" Value="{DynamicResource TextBrush}"/>
+        <Setter Property="Foreground" Value="{DynamicResource PillTextBrush}"/>
         <Setter Property="FontSize" Value="12"/>
         <Setter Property="Margin" Value="0,0,6,6"/>
         <Setter Property="Cursor" Value="Hand"/>
@@ -179,16 +182,17 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="Button">
-                    <Border x:Name="Bd" CornerRadius="{DynamicResource ControlRadius}" Padding="14,6" Background="{DynamicResource CardBrush}"
-                            BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1">
+                    <Border x:Name="Bd" ui:Corners.Radius="{DynamicResource ControlRadius}" Padding="16,7" Background="{DynamicResource PillBgBrush}"
+                            BorderBrush="{DynamicResource PillBorderBrush}" BorderThickness="1">
                         <ContentPresenter VerticalAlignment="Center"/>
                     </Border>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
-                            <Setter TargetName="Bd" Property="Background" Value="{DynamicResource CardHoverBrush}"/>
+                            <Setter TargetName="Bd" Property="Background" Value="{DynamicResource AccentSoftBrush}"/>
                         </Trigger>
                         <Trigger Property="IsPressed" Value="True">
-                            <Setter TargetName="Bd" Property="Background" Value="{DynamicResource BorderBrush}"/>
+                            <Setter TargetName="Bd" Property="Background" Value="{DynamicResource ChipCheckedBrush}"/>
+                            <Setter Property="Foreground" Value="{DynamicResource ChipCheckedTextBrush}"/>
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
@@ -260,7 +264,7 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="TextBox">
-                    <Border x:Name="Bd" CornerRadius="{DynamicResource ControlRadius}" Background="{DynamicResource InputBrush}"
+                    <Border x:Name="Bd" ui:Corners.Radius="{DynamicResource ControlRadius}" Background="{DynamicResource InputBrush}"
                             BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" Padding="10,8">
                         <ScrollViewer x:Name="PART_ContentHost"/>
                     </Border>
@@ -283,8 +287,8 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="TextBox">
-                    <Border x:Name="Bd" CornerRadius="{DynamicResource ControlRadius}" Background="{DynamicResource InputBrush}"
-                            BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" Padding="10,7">
+                    <Border x:Name="Bd" ui:Corners.Radius="{DynamicResource ControlRadius}" Background="{DynamicResource InputBrush}"
+                            BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" Padding="14,7">
                         <Grid>
                             <TextBlock x:Name="Placeholder" Text="Search vault" Margin="2,0,0,0"
                                        Foreground="{DynamicResource MutedBrush}" IsHitTestVisible="False" Visibility="Collapsed"/>
