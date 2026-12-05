@@ -1,0 +1,76 @@
+<Window x:Class="PlayerPo.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Player Po" Width="1200" Height="760" MinWidth="720" MinHeight="480"
+        WindowStartupLocation="CenterScreen"
+        Background="{StaticResource BgBrush}" Foreground="{StaticResource TextBrush}"
+        FontFamily="Segoe UI" AllowDrop="True"
+        DragOver="Window_DragOver" Drop="Window_Drop" PreviewKeyDown="Window_PreviewKeyDown">
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <!-- Top bar -->
+        <Border Grid.Row="0" Background="{StaticResource SurfaceBrush}" Padding="20,14"
+                BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,0,0,1">
+            <DockPanel LastChildFill="False">
+                <TextBlock DockPanel.Dock="Left" Text="player po" FontSize="20" FontWeight="SemiBold"
+                           VerticalAlignment="Center" Margin="0,0,28,0"/>
+
+                <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
+                    <RadioButton Style="{StaticResource ChipStyle}" GroupName="Kind" Content="All" Tag="" IsChecked="True" Checked="Filter_Checked"/>
+                    <RadioButton Style="{StaticResource ChipStyle}" GroupName="Kind" Content="Videos" Tag="Video" Checked="Filter_Checked"/>
+                    <RadioButton Style="{StaticResource ChipStyle}" GroupName="Kind" Content="Images" Tag="Image" Checked="Filter_Checked"/>
+                    <RadioButton Style="{StaticResource ChipStyle}" GroupName="Kind" Content="Audio" Tag="Audio" Checked="Filter_Checked"/>
+                    <RadioButton Style="{StaticResource ChipStyle}" GroupName="Kind" Content="Docs" Tag="Document" Checked="Filter_Checked"/>
+                </StackPanel>
+
+                <Button x:Name="ImportButton" DockPanel.Dock="Right" Style="{StaticResource AccentButton}"
+                        Content="Import files" Click="Import_Click" VerticalAlignment="Center"/>
+                <TextBox x:Name="SearchBox" DockPanel.Dock="Right" Style="{StaticResource SearchBox}"
+                         Margin="0,0,12,0" VerticalAlignment="Center" TextChanged="Search_TextChanged"/>
+            </DockPanel>
+        </Border>
+
+        <!-- Library -->
+        <Grid Grid.Row="1">
+            <ListBox x:Name="Library" Style="{StaticResource LibraryList}" MouseDoubleClick="Library_MouseDoubleClick"/>
+
+            <StackPanel x:Name="EmptyState" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed">
+                <TextBlock Text="&#xE72E;" FontFamily="{StaticResource IconFont}" FontSize="44"
+                           Foreground="{StaticResource MutedBrush}" HorizontalAlignment="Center"/>
+                <TextBlock x:Name="EmptyTitle" Text="Your vault is empty" FontSize="18" FontWeight="SemiBold"
+                           Margin="0,14,0,4" HorizontalAlignment="Center"/>
+                <TextBlock x:Name="EmptyHint" Text="Import files or drop them anywhere on this window."
+                           Foreground="{StaticResource MutedBrush}" HorizontalAlignment="Center"/>
+            </StackPanel>
+        </Grid>
+
+        <!-- Status bar -->
+        <Border Grid.Row="2" Background="{StaticResource SurfaceBrush}" Padding="20,8"
+                BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,1,0,0">
+            <DockPanel>
+                <ProgressBar x:Name="ImportProgress" DockPanel.Dock="Right" Width="200" Height="4"
+                             Minimum="0" Maximum="100" Visibility="Collapsed" BorderThickness="0"
+                             Background="{StaticResource BorderBrush}" Foreground="{StaticResource AccentBrush}"/>
+                <TextBlock x:Name="StatusText" FontSize="12" Foreground="{StaticResource MutedBrush}"
+                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+            </DockPanel>
+        </Border>
+
+        <!-- Image viewer overlay (decoded straight from the payload stream, in RAM) -->
+        <Grid x:Name="Viewer" Grid.RowSpan="3" Background="#F2080A0D" Visibility="Collapsed"
+              MouseLeftButtonDown="Viewer_MouseLeftButtonDown">
+            <Image x:Name="ViewerImage" Stretch="Uniform" Margin="48,64,48,48"
+                   RenderOptions.BitmapScalingMode="HighQuality"/>
+            <TextBlock x:Name="ViewerTitle" Margin="24,20" FontSize="15" FontWeight="SemiBold"
+                       HorizontalAlignment="Left" VerticalAlignment="Top"/>
+            <TextBlock Text="Esc or click to close" Margin="24,22" FontSize="12"
+                       Foreground="{StaticResource MutedBrush}"
+                       HorizontalAlignment="Right" VerticalAlignment="Top"/>
+        </Grid>
+    </Grid>
+</Window>
