@@ -19,6 +19,12 @@ dotnet publish -c Release
 Output: `bin\Release\net8.0-windows\win-x64\publish\PlayerPo.exe`
 Copy that one file anywhere. It creates a `Vault` folder next to itself.
 
+## libmpv
+
+Download a 64-bit libmpv build (e.g. `mpv-dev-x86_64-*.7z` from sourceforge.net/projects/mpv-player-windows/files/libmpv/)
+and put `libmpv-2.dll` in `native\`. The build copies it next to `PlayerPo.exe`.
+It is git-ignored because it is larger than GitHub's 100 MB file limit.
+
 ## Layout
 
 ```
@@ -30,8 +36,13 @@ Core/
   ProtienpoPayloadStream.cs  seekable read-only Stream over the un-scrambled payload
   Thumbnailer.cs             in-memory JPEG thumbnails at import
   Vault.cs                   the Vault folder: load all, import
+  Mpv/MpvNative.cs           libmpv P/Invoke declarations
+  Mpv/MpvPlayer.cs           one mpv instance: options, commands, event thread, state
+  Mpv/ProtienpoProtocol.cs   protienpo:// stream callbacks (read/seek/size/close in RAM)
 UI/
   LibraryItem.cs             grid card model, thumbnail decoded from bytes
+  VideoHost.cs               Win32 child window mpv renders into
+  PlayerView.xaml(.cs)       player screen: seek bar, play/pause, volume, speed, fullscreen
 Themes/Dark.xaml             dark theme, chips, cards, slim scrollbars
 MainWindow.xaml(.cs)         library grid, filters, search, import, drag and drop, image viewer
 ```

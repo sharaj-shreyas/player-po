@@ -7,6 +7,7 @@ using System.Windows.Input;
 using System.Windows.Media.Imaging;
 using Microsoft.Win32;
 using PlayerPo.Core;
+using PlayerPo.Core.Mpv;
 using PlayerPo.UI;
 
 namespace PlayerPo;
@@ -20,6 +21,8 @@ public partial class MainWindow : Window
     private MediaKind? _kindFilter;
     private string _search = "";
     private bool _importing;
+    private bool _fullscreen;
+    private WindowState _windowStateBeforeFullscreen;
 
     public MainWindow()
     {
@@ -28,6 +31,11 @@ public partial class MainWindow : Window
         _view = CollectionViewSource.GetDefaultView(_items);
         _view.Filter = Matches;
         Library.ItemsSource = _view;
+
+        ProtienpoProtocol.VaultRoot = _vault.Root;
+        Player.CloseRequested += (_, _) => ClosePlayer();
+        Player.FullscreenToggleRequested += (_, _) => SetFullscreen(!_fullscreen);
+        Closing += (_, _) => Player.Shutdown();
 
         Loaded += async (_, _) => await LoadLibraryAsync();
     }
@@ -180,6 +188,12 @@ public partial class MainWindow : Window
 
     private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
+        if (Player.Visibility == Visibility.Visible)
+        {
+            if (Player.HandleKey(e.Key)) e.Handled = true;
+            return;
+        }
+
         if (Viewer.Visibility == Visibility.Visible)
         {
             if (e.Key == Key.Escape)
@@ -204,8 +218,13 @@ public partial class MainWindow : Window
             case MediaKind.Image:
                 _ = ShowImageAsync(item);
                 break;
+            case MediaKind.Video:
+            case MediaKind.Audio:
+                _ = Player.OpenAsync(item.Source);
+                SetStatus($"Playing {item.Title}");
+                break;
             default:
-                SetStatus($"Playback for {item.KindLabel.ToLowerInvariant()} files arrives in Phase 2 (libmpv).");
+                SetStatus("Opening documents comes in a later step.");
                 break;
         }
     }
@@ -245,6 +264,39 @@ public partial class MainWindow : Window
         Viewer.Visibility = Visibility.Collapsed;
         ViewerImage.Source = null;
         Library.Focus();
+    }
+
+    // ---------- Player ----------
+
+    private void ClosePlayer()
+    {
+        SetFullscreen(false);
+        Player.Stop();
+        Player.Visibility = Visibility.Collapsed;
+        Library.Focus();
+    }
+
+    private void SetFullscreen(bool on)
+    {
+        if (on == _fullscreen) return;
+        _fullscreen = on;
+
+        if (on)
+        {
+            _windowStateBeforeFullscreen = WindowState;
+            WindowStyle = WindowStyle.None;
+            ResizeMode = ResizeMode.NoResize;
+            if (WindowState == WindowState.Maximized) WindowState = WindowState.Normal; // re-maximize to cover the taskbar
+            WindowState = WindowState.Maximized;
+        }
+        else
+        {
+            WindowStyle = WindowStyle.SingleBorderWindow;
+            ResizeMode = ResizeMode.CanResize;
+            WindowState = _windowStateBeforeFullscreen;
+        }
+
+        Player.IsFullscreen = on;
     }
 
     private void SetStatus(string text) => StatusText.Text = text;

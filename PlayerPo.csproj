@@ -8,7 +8,8 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>PlayerPo</RootNamespace>
     <AssemblyName>PlayerPo</AssemblyName>
-    <Version>0.1.0</Version>
+    <Version>0.2.0</Version>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
 
     <!-- Portable, zero-dependency build: runs on a clean Windows 10/11 machine -->
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
@@ -19,5 +20,10 @@
     <DebugType>embedded</DebugType>
     <InvariantGlobalization>false</InvariantGlobalization>
   </PropertyGroup>
+
+  <!-- libmpv: put libmpv-2.dll (x64) in the native folder. It is copied next to PlayerPo.exe. -->
+  <ItemGroup Condition="Exists('native\libmpv-2.dll')">
+    <None Include="native\libmpv-2.dll" Link="libmpv-2.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
 
 </Project>
