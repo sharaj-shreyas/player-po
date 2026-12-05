@@ -22,7 +22,7 @@ public sealed class VideoOverlay : Window
         ShowActivated = false;
         Background = new SolidColorBrush(Color.FromArgb(1, 0, 0, 0));
         SetResourceReference(ForegroundProperty, "TextBrush");
-        FontFamily = new FontFamily("Segoe UI");
+        SetResourceReference(FontFamilyProperty, "UiFont");
         Content = Root;
     }
 

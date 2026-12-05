@@ -131,8 +131,11 @@ same scrambling as the rest of the vault, not real encryption.
 
 ## Themes
 
-⋯ → Themes: Midnight, OLED Black, Ocean, Rose, Forest, Light. Custom themes: .json files in a `Themes`
-folder next to PlayerPo.exe (⋯ → Themes → Open themes folder creates an example).
+⋯ → Themes: Midnight, OLED Black, Ocean, Rose, Forest, Light, plus three from style references:
+Miranda (broadsheet on parchment, serif, near-square corners), Flying Papers (riso violet + hi-vis
+yellow, pill controls) and Hungry Tiger (turmeric gold on rust, pill controls). A theme sets colours,
+UI and display fonts, and card / control corner radius. Custom themes: .json files in a `Themes` folder
+next to PlayerPo.exe (⋯ → Themes → Open themes folder creates an example).
 
 ## Image viewer
 

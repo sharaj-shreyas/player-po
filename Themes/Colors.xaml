@@ -16,5 +16,13 @@
     <SolidColorBrush x:Key="ThumbPlaceholderBrush" Color="#14171D"/>
     <SolidColorBrush x:Key="BadgeBrush" Color="#B3000000"/>
     <SolidColorBrush x:Key="ScrollThumbBrush" Color="#3A404C"/>
+    <SolidColorBrush x:Key="OnAccentBrush" Color="#FFFFFF"/>
+
+    <!-- Type and shape -->
+    <FontFamily x:Key="UiFont">Segoe UI</FontFamily>
+    <FontFamily x:Key="DisplayFont">Segoe UI Semibold</FontFamily>
+    <CornerRadius x:Key="CardRadius">10</CornerRadius>
+    <CornerRadius x:Key="CardTopRadius">10,10,0,0</CornerRadius>
+    <CornerRadius x:Key="ControlRadius">8</CornerRadius>
 
 </ResourceDictionary>

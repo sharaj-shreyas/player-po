@@ -19,7 +19,7 @@ public sealed class ChoiceDialog : Window
         ResizeMode = ResizeMode.NoResize;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         ShowInTaskbar = false;
-        FontFamily = new FontFamily("Segoe UI");
+        SetResourceReference(FontFamilyProperty, "UiFont");
         SetResourceReference(BackgroundProperty, "SurfaceBrush");
         SetResourceReference(ForegroundProperty, "TextBrush");
 

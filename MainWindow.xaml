@@ -5,7 +5,7 @@
         Title="Player Po" Width="1280" Height="800" MinWidth="820" MinHeight="520"
         WindowStartupLocation="CenterScreen"
         Background="{DynamicResource BgBrush}" Foreground="{DynamicResource TextBrush}"
-        FontFamily="Segoe UI" AllowDrop="True"
+        FontFamily="{DynamicResource UiFont}" AllowDrop="True"
         DragOver="Window_DragOver" Drop="Window_Drop" PreviewKeyDown="Window_PreviewKeyDown" PreviewMouseWheel="Window_PreviewMouseWheel">
     <Grid>
         <Grid.RowDefinitions>
@@ -18,7 +18,7 @@
         <Border Grid.Row="0" Background="{DynamicResource SurfaceBrush}" Padding="20,12"
                 BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,0,1">
             <DockPanel LastChildFill="False">
-                <TextBlock DockPanel.Dock="Left" Text="player po" FontSize="20" FontWeight="SemiBold"
+                <TextBlock DockPanel.Dock="Left" Text="player po" FontSize="22" FontWeight="SemiBold" FontFamily="{DynamicResource DisplayFont}"
                            VerticalAlignment="Center" Margin="0,0,28,0"/>
 
                 <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
@@ -70,7 +70,7 @@
                 <!-- View header -->
                 <DockPanel Grid.Row="0" Margin="24,18,24,4" LastChildFill="False">
                     <StackPanel DockPanel.Dock="Left" VerticalAlignment="Center">
-                        <TextBlock x:Name="ViewTitle" Text="All items" FontSize="20" FontWeight="SemiBold"/>
+                        <TextBlock x:Name="ViewTitle" Text="All items" FontSize="26" FontWeight="SemiBold" FontFamily="{DynamicResource DisplayFont}"/>
                         <TextBlock x:Name="ViewSubtitle" FontSize="12" Foreground="{DynamicResource MutedBrush}" Margin="0,2,0,0"/>
                     </StackPanel>
                     <Button x:Name="SortButton" DockPanel.Dock="Right" Style="{StaticResource PillButton}"
@@ -107,7 +107,7 @@
                             Visibility="Collapsed" MaxWidth="420">
                     <TextBlock x:Name="EmptyGlyph" Text="&#xE72E;" FontFamily="{StaticResource IconFont}" FontSize="44"
                                Foreground="{DynamicResource MutedBrush}" HorizontalAlignment="Center"/>
-                    <TextBlock x:Name="EmptyTitle" Text="Your vault is empty" FontSize="18" FontWeight="SemiBold"
+                    <TextBlock x:Name="EmptyTitle" Text="Your vault is empty" FontSize="22" FontWeight="SemiBold" FontFamily="{DynamicResource DisplayFont}"
                                Margin="0,14,0,4" HorizontalAlignment="Center" TextAlignment="Center"/>
                     <TextBlock x:Name="EmptyHint" Text="Import files or drop them anywhere on this window."
                                Foreground="{DynamicResource MutedBrush}" HorizontalAlignment="Center"

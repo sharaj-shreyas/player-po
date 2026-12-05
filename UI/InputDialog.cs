@@ -20,7 +20,7 @@ public sealed class InputDialog : Window
         ShowInTaskbar = false;
         SetResourceReference(BackgroundProperty, "SurfaceBrush");
         SetResourceReference(ForegroundProperty, "TextBrush");
-        FontFamily = new FontFamily("Segoe UI");
+        SetResourceReference(FontFamilyProperty, "UiFont");
 
         _box = new TextBox { Text = initialValue, Style = (Style)FindResource("InputBox"), Margin = new Thickness(0, 0, 0, 18) };
 

@@ -70,12 +70,12 @@
                     <StackPanel Grid.Column="1" Orientation="Horizontal">
                         <Button Style="{StaticResource IconButton}" Content="&#xE892;"
                                 ToolTip="Previous (P)" Click="Previous_Click"/>
-                        <Button Style="{StaticResource IconButton}" FontFamily="Segoe UI" FontSize="12" Content="-10s"
+                        <Button Style="{StaticResource IconButton}" FontFamily="{DynamicResource UiFont}" FontSize="12" Content="-10s"
                                 ToolTip="Back 10 seconds (Left = 5 s)" Click="Back10_Click"/>
                         <Button x:Name="PlayPauseButton" Style="{StaticResource IconButton}" FontSize="20"
                                 Width="48" Height="48" Margin="8,0" Content="&#xE769;"
                                 ToolTip="Play / pause (Space)" Click="PlayPause_Click"/>
-                        <Button Style="{StaticResource IconButton}" FontFamily="Segoe UI" FontSize="12" Content="+10s"
+                        <Button Style="{StaticResource IconButton}" FontFamily="{DynamicResource UiFont}" FontSize="12" Content="+10s"
                                 ToolTip="Forward 10 seconds (Right = 5 s)" Click="Forward10_Click"/>
                         <Button Style="{StaticResource IconButton}" Content="&#xE893;"
                                 ToolTip="Next (N)" Click="Next_Click"/>
@@ -83,7 +83,7 @@
 
                     <!-- Speed, subtitles, settings, fullscreen -->
                     <StackPanel Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-                        <Button x:Name="SpeedButton" Style="{StaticResource IconButton}" FontFamily="Segoe UI" FontSize="12"
+                        <Button x:Name="SpeedButton" Style="{StaticResource IconButton}" FontFamily="{DynamicResource UiFont}" FontSize="12"
                                 Content="1x" ToolTip="Playback speed ([ and ] to change, = to reset)" Click="Speed_Click"/>
                         <Button Style="{StaticResource IconButton}" Content="&#xE7F0;"
                                 ToolTip="Subtitles (V to cycle)" Click="Subtitles_Click"/>
@@ -101,8 +101,8 @@
                HorizontalOffset="-362" VerticalOffset="-10" StaysOpen="False" AllowsTransparency="True"
                PopupAnimation="Fade">
             <Border Width="400" MaxHeight="520" Background="{DynamicResource SurfaceBrush}"
-                    BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="12" Padding="14"
-                    TextElement.Foreground="{DynamicResource TextBrush}" TextElement.FontFamily="Segoe UI">
+                    BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="{DynamicResource CardRadius}" Padding="14"
+                    TextElement.Foreground="{DynamicResource TextBrush}" TextElement.FontFamily="{DynamicResource UiFont}">
                 <DockPanel>
                     <WrapPanel x:Name="FlyoutTabs" DockPanel.Dock="Top" Margin="0,0,0,6"/>
                     <Border DockPanel.Dock="Top" Height="1" Background="{DynamicResource BorderBrush}" Margin="0,0,0,10"/>

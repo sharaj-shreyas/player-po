@@ -18,12 +18,12 @@ public sealed class ThemesDialog : Window
         _current = currentTheme;
         _onChosen = onChosen;
         Title = "Themes";
-        Width = 600;
+        Width = 640;
         SizeToContent = SizeToContent.Height;
         ResizeMode = ResizeMode.NoResize;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         ShowInTaskbar = false;
-        FontFamily = new FontFamily("Segoe UI");
+        SetResourceReference(FontFamilyProperty, "UiFont");
         SetResourceReference(BackgroundProperty, "SurfaceBrush");
         SetResourceReference(ForegroundProperty, "TextBrush");
 
@@ -136,9 +136,9 @@ public sealed class ThemeSwatch : Border
     private void Build()
     {
         if (Theme is not { } t) return;
-        Width = 160;
-        Height = 104;
-        CornerRadius = new CornerRadius(8);
+        Width = 170;
+        Height = 124;
+        CornerRadius = new CornerRadius(Math.Min(t.CardRadius, 12));
         Background = B(t.Get("Bg"));
         Padding = new Thickness(10);
 
@@ -147,30 +147,55 @@ public sealed class ThemeSwatch : Border
             Background = B(t.Get("Card")),
             BorderBrush = B(t.Get("Border")),
             BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(6),
+            CornerRadius = new CornerRadius(Math.Min(t.CardRadius, 12)),
             Height = 34,
-            Child = new Border
+            Child = new StackPanel
             {
-                Background = B(t.Get("Accent")),
-                CornerRadius = new CornerRadius(4),
-                Width = 36,
-                Height = 12,
-                HorizontalAlignment = HorizontalAlignment.Left,
+                Orientation = Orientation.Horizontal,
+                VerticalAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(8, 0, 0, 0),
+                Children =
+                {
+                    new Border
+                    {
+                        Background = B(t.Get("Accent")),
+                        CornerRadius = new CornerRadius(Math.Min(t.ControlRadius, 6)),
+                        Width = 36,
+                        Height = 12,
+                    },
+                    new Border
+                    {
+                        Background = B(t.Get("Badge")),
+                        CornerRadius = new CornerRadius(2),
+                        Width = 14,
+                        Height = 8,
+                        Margin = new Thickness(6, 0, 0, 0),
+                    },
+                },
             },
         };
         var name = new TextBlock
         {
             Text = t.IsCustom ? t.Name + "  (custom)" : t.Name,
             Foreground = B(t.Get("Text")),
-            FontSize = 12,
+            FontFamily = new FontFamily(t.DisplayFont),
+            FontSize = 14,
             FontWeight = FontWeights.SemiBold,
-            Margin = new Thickness(0, 10, 0, 0),
+            Margin = new Thickness(0, 8, 0, 0),
+            TextTrimming = TextTrimming.CharacterEllipsis,
+        };
+        var description = new TextBlock
+        {
+            Text = t.Description ?? "",
+            Foreground = B(t.Get("Muted")),
+            FontFamily = new FontFamily(t.UiFont),
+            FontSize = 11,
             TextTrimming = TextTrimming.CharacterEllipsis,
         };
         var stack = new StackPanel();
         stack.Children.Add(card);
         stack.Children.Add(name);
+        stack.Children.Add(description);
         Child = stack;
     }
 }
