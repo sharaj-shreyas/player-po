@@ -28,7 +28,7 @@ public sealed class PinDialog : Window
         panel.Children.Add(new TextBlock
         {
             Text = createNew
-                ? "Choose a PIN or password (at least 4 characters). It's needed every time you open the private space."
+                ? "Choose a PIN or password (at least 4 characters). After typing the secret code on the library screen, this PIN opens the private space."
                 : "Enter your PIN",
             TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(0, 0, 0, 10),

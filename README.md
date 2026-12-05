@@ -124,9 +124,11 @@ Word, Excel and PowerPoint files offer "Export original", since Windows has no o
 
 ## Private space
 
-Ctrl+Shift+H opens it (first time: set a PIN). Nothing in the UI shows it exists while locked.
-When unlocked, right-click items → Move to private space. Locks again with Ctrl+Shift+H, the Lock
-button, or when the app closes. The PIN (PBKDF2-SHA256) only gates Player Po's UI; files on disk use the
+Type the secret code on the library screen (default ↑ ↑ ↓ ↓ ← → ← → B A, keys within ~2 s of each
+other, not inside the search box), then enter the PIN (set on first use). Nothing in the UI shows it
+exists while locked. Inside: Secret code (record your own 4-16 key sequence, stored as a salted hash),
+Change PIN, Lock. Right-click items → Move to private space. Locks with the Lock button, the code again,
+or when the app closes. Three wrong PINs silence the prompt for a minute. The PIN (PBKDF2-SHA256) only gates Player Po's UI; files on disk use the
 same scrambling as the rest of the vault, not real encryption.
 
 ## Themes

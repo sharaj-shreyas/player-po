@@ -28,6 +28,9 @@ public partial class MainWindow : Window
     private bool _importing;
     private bool _fullscreen;
     private bool _unlocked;
+    private readonly SecretCode _secret = new();
+    private int _failedPins;
+    private DateTime _pinBlockedUntil = DateTime.MinValue;
     private WindowState _windowStateBeforeFullscreen;
 
     // Current sidebar view
@@ -400,7 +403,11 @@ public partial class MainWindow : Window
             AddViewAction("Delete", () => DeleteList(isPlaylist, name));
         }
         if (_viewKind == LibraryViewKind.Private)
+        {
+            AddViewAction("Secret code", ChangeSecretCode);
+            AddViewAction("Change PIN", ChangePin);
             AddViewAction("Lock", LockPrivateSpace);
+        }
     }
 
     private void AddViewAction(string label, Action onClick)
@@ -558,18 +565,52 @@ public partial class MainWindow : Window
         }
         else
         {
+            if (DateTime.UtcNow < _pinBlockedUntil) return; // too many wrong tries: stay quiet for a while
+
             var dialog = new PinDialog(this, createNew: false);
             if (dialog.ShowDialog() != true) return;
             if (!_index.CheckPin(dialog.Pin))
             {
+                _failedPins++;
+                if (_failedPins >= 3)
+                {
+                    _failedPins = 0;
+                    _pinBlockedUntil = DateTime.UtcNow.AddSeconds(60);
+                }
                 SetStatus("Wrong PIN.");
                 return;
             }
+            _failedPins = 0;
         }
 
         _unlocked = true;
         SetView(LibraryViewKind.Private, null);
-        SetStatus("Private space unlocked. It locks again when you close Player Po or press Ctrl+Shift+H.");
+        SetStatus("Private space unlocked. It locks when you close Player Po, press Lock, or type the code again.");
+    }
+
+    private void ChangeSecretCode()
+    {
+        string current = _index.HasCustomCode
+            ? $"your own code ({_index.CodeLength} keys)"
+            : SecretCode.Describe(SecretCode.Default) + " (default)";
+        var dialog = new SecretCodeDialog(this, current);
+        if (dialog.ShowDialog() != true) return;
+
+        if (dialog.UseDefault) _index.ClearCode();
+        else _index.SetCode(dialog.Tokens.ToList());
+        SaveIndex();
+        SetStatus(dialog.UseDefault
+            ? "Secret code reset to the default."
+            : "Secret code saved. Type it on the library screen to open the private space.");
+    }
+
+    private void ChangePin()
+    {
+        var dialog = new PinDialog(this, createNew: true);
+        if (dialog.ShowDialog() != true) return;
+        _index.SetPin(dialog.Pin);
+        SaveIndex();
+        SetStatus("PIN changed.");
     }
 
     private void LockPrivateSpace()
@@ -860,9 +901,13 @@ public partial class MainWindow : Window
             return;
         }
 
-        // Ctrl+Shift+H: open / lock the private space. Nothing else in the UI hints at it.
-        if (e.Key == Key.H && Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift))
+        // Secret key sequence (default ↑↑↓↓←→←→BA) opens / locks the private space.
+        // Nothing in the UI hints at it, and it isn't watched while typing in the search box.
+        if (Keyboard.FocusedElement is not TextBox
+            && _secret.Push(e.Key) is { } recent
+            && _index.MatchesCode(recent, SecretCode.Default))
         {
+            _secret.Reset();
             TogglePrivateSpace();
             e.Handled = true;
             return;

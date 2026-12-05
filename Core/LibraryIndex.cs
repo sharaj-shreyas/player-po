@@ -31,6 +31,10 @@ public sealed class LibraryIndex
     public HashSet<string> Hidden { get; set; } = new();
     public string? PinSalt { get; set; }
     public string? PinHash { get; set; }
+    /// <summary>Custom secret key sequence, stored only as a salted hash plus its length.</summary>
+    public string? CodeSalt { get; set; }
+    public string? CodeHash { get; set; }
+    public int CodeLength { get; set; }
 
     public static LibraryIndex Load(string vaultRoot)
     {
@@ -112,6 +116,40 @@ public sealed class LibraryIndex
         byte[] actual = HashPin(pin, Convert.FromBase64String(PinSalt!));
         return CryptographicOperations.FixedTimeEquals(expected, actual);
     }
+
+    // ---------- Secret key sequence that opens the private space ----------
+
+    [JsonIgnore]
+    public bool HasCustomCode => CodeHash is not null && CodeSalt is not null && CodeLength > 0;
+
+    public void SetCode(IReadOnlyList<string> tokens)
+    {
+        byte[] salt = RandomNumberGenerator.GetBytes(16);
+        CodeSalt = Convert.ToBase64String(salt);
+        CodeHash = Convert.ToBase64String(HashSequence(tokens, salt));
+        CodeLength = tokens.Count;
+    }
+
+    public void ClearCode()
+    {
+        CodeSalt = CodeHash = null;
+        CodeLength = 0;
+    }
+
+    /// <summary>True when the newest keys in <paramref name="recent"/> spell the code.</summary>
+    public bool MatchesCode(IReadOnlyList<string> recent, IReadOnlyList<string> defaultCode)
+    {
+        if (!HasCustomCode)
+            return recent.Count >= defaultCode.Count && recent.Skip(recent.Count - defaultCode.Count).SequenceEqual(defaultCode);
+
+        if (recent.Count < CodeLength) return false;
+        var tail = recent.Skip(recent.Count - CodeLength).ToList();
+        byte[] actual = HashSequence(tail, Convert.FromBase64String(CodeSalt!));
+        return CryptographicOperations.FixedTimeEquals(actual, Convert.FromBase64String(CodeHash!));
+    }
+
+    private static byte[] HashSequence(IEnumerable<string> tokens, byte[] salt) =>
+        SHA256.HashData(salt.Concat(Encoding.UTF8.GetBytes(string.Join(" ", tokens))).ToArray());
 
     private static byte[] HashPin(string pin, byte[] salt) =>
         Rfc2898DeriveBytes.Pbkdf2(Encoding.UTF8.GetBytes(pin), salt, 200_000, HashAlgorithmName.SHA256, 32);
