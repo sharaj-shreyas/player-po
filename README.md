@@ -64,6 +64,33 @@ Title, thumbnail and payload each use their own key derived from the seed.
 Keystream byte at position `p` = byte `p % 8` of `SplitMix64(key ^ (p / 8) * C)`, so any range decodes on its own.
 This hides files from casual browsing; it is not strong encryption.
 
+## Player shortcuts
+
+| Key | Action |
+|---|---|
+| Space | Play / pause |
+| Left / Right | Seek 5 s |
+| Up / Down, mouse wheel | Volume (up to 200%) |
+| 0 to 9 | Jump to 0% to 90% |
+| [ / ] / = | Slower / faster / normal speed |
+| , / . | Previous / next frame |
+| N / P | Next / previous item |
+| V / B | Cycle subtitle / audio track |
+| G / H | Subtitle delay -/+ 50 ms |
+| J / K | Audio delay -/+ 50 ms |
+| L | Loop file |
+| M | Mute |
+| F | Fullscreen |
+| I | Media info |
+| Esc | Close panel, leave fullscreen, back to library |
+
+Settings panel (gear button): speed, chapters, loop and A-B repeat, frame stepping, autoplay next,
+resume position, always on top, snapshot; audio track, volume boost, audio delay, channels,
+3-band equalizer, loudness normalization; subtitle track, load .srt/.ass, delay, size, position;
+aspect ratio, fit/fill/stretch, zoom, rotate, brightness/contrast/saturation/gamma/hue, deinterlace;
+media info. Settings live in `PlayerPo.settings.json` next to the exe (resume points are keyed by
+vault id, never by title).
+
 ## Phases
 
 1. **Foundation (this)**: format, cipher, packer, reader stream, vault, dark library UI, import (dialog + drag and drop), in-RAM image viewer.

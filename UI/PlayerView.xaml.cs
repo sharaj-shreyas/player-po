@@ -1,8 +1,11 @@
+using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
+using System.Windows.Media;
 using System.Windows.Threading;
+using Microsoft.Win32;
 using PlayerPo.Core;
 using PlayerPo.Core.Mpv;
 
@@ -10,23 +13,44 @@ namespace PlayerPo.UI;
 
 public partial class PlayerView : UserControl
 {
-    private static readonly double[] Speeds = { 0.5, 0.75, 1, 1.25, 1.5, 2 };
+    private static readonly double[] SpeedSteps = { 0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 3, 4 };
+    private static readonly string[] Tabs = { "Playback", "Audio", "Subtitles", "Video", "Info" };
+    private static readonly Brush ErrorBrush = Frozen(Color.FromRgb(0xE0, 0x80, 0x7A));
 
     private readonly DispatcherTimer _timer;
     private MpvPlayer? _player;
+    private ProtienpoFile? _current;
     private bool _dragging;
     private bool _updating;
     private bool _isFullscreen;
+    private bool _wasEof;
+    private bool _showRemaining;
+    private string _flyoutTab = "Playback";
+    private DateTime _flyoutClosedAt;
+
+    // Settings kept for this session and applied to every file
+    private bool _normalize;
+    private double _eqBass, _eqMid, _eqTreble;
+    private string _aspect = "no";
+    private string _fit = "fit";
+    private bool _deinterlace;
 
     public PlayerView()
     {
         InitializeComponent();
         _timer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(200) };
         _timer.Tick += (_, _) => RefreshUi();
+        Flyout.Closed += (_, _) => _flyoutClosedAt = DateTime.UtcNow;
     }
+
+    public AppSettings Settings { get; set; } = new();
 
     public event EventHandler? CloseRequested;
     public event EventHandler? FullscreenToggleRequested;
+    public event EventHandler? NextRequested;
+    public event EventHandler? PreviousRequested;
+
+    public bool IsFlyoutOpen => Flyout.IsOpen;
 
     public bool IsFullscreen
     {
@@ -39,33 +63,57 @@ public partial class PlayerView : UserControl
         }
     }
 
-    // ---------- Lifecycle ----------
+    // =====================================================================
+    // Lifecycle
+    // =====================================================================
 
     public async Task OpenAsync(ProtienpoFile file)
     {
+        if (_current is not null) SavePosition();
+        _current = file;
         TitleText.Text = file.Title;
-        MessageText.Text = "";
+        ShowMessage("");
         Visibility = Visibility.Visible;
 
         // Let layout run so the video window exists before mpv attaches to it.
         await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.Loaded);
-
         if (!EnsurePlayer()) return;
-        _player!.Load(ProtienpoProtocol.UrlFor(file));
+
+        double resume = 0;
+        if (Settings.RememberPosition && Settings.Positions.TryGetValue(KeyOf(file), out double saved))
+            resume = saved;
+
+        _player!.SetProperty("start", resume > 0 ? MpvPlayer.Num(resume) : "none");
+        _player.Load(ProtienpoProtocol.UrlFor(file));
         _player.SetPause(false);
+        _wasEof = false;
+
+        if (resume > 0)
+        {
+            string text = $"Resumed at {FormatTime(resume)}. Press 0 to start over.";
+            ShowMessage(text, error: false);
+            _player.ShowText(text, 3000);
+        }
+
         _timer.Start();
+        if (Flyout.IsOpen) BuildFlyout();
     }
 
-    /// <summary>Stops playback and releases the file, keeps mpv alive for the next open.</summary>
+    /// <summary>Stops playback and releases the file. mpv stays alive for the next open.</summary>
     public void Stop()
     {
+        SavePosition();
+        Settings.Save();
         _timer.Stop();
+        Flyout.IsOpen = false;
         _player?.Stop();
+        _current = null;
     }
 
     /// <summary>Call when the app closes.</summary>
     public void Shutdown()
     {
+        SavePosition();
         _timer.Stop();
         _player?.Dispose();
         _player = null;
@@ -77,7 +125,7 @@ public partial class PlayerView : UserControl
 
         if (Video.VideoHandle == IntPtr.Zero)
         {
-            MessageText.Text = "Video surface isn't ready, try again.";
+            ShowMessage("Video surface isn't ready, try again.");
             return false;
         }
 
@@ -86,27 +134,56 @@ public partial class PlayerView : UserControl
             _player = new MpvPlayer(Video.VideoHandle);
             _player.EndFile += error => Dispatcher.InvokeAsync(() =>
             {
-                if (error is not null) MessageText.Text = $"Couldn't play this file: {error}";
+                if (error is not null) ShowMessage($"Couldn't play this file: {error}");
             });
             _player.Log += message => System.Diagnostics.Debug.WriteLine("mpv " + message);
+            _player.SetVolume(Settings.Volume);
+            _player.SetProperty("sub-scale", MpvPlayer.Num(Settings.SubtitleScale));
             return true;
         }
         catch (DllNotFoundException)
         {
-            MessageText.Text = "libmpv-2.dll not found. Put it in the native folder and rebuild.";
+            ShowMessage("libmpv-2.dll not found. Put it in the native folder and rebuild.");
         }
         catch (BadImageFormatException)
         {
-            MessageText.Text = "libmpv-2.dll is not the 64-bit (x86_64) build.";
+            ShowMessage("libmpv-2.dll is not the 64-bit (x86_64) build.");
         }
         catch (Exception ex)
         {
-            MessageText.Text = "Couldn't start the player: " + ex.Message;
+            ShowMessage("Couldn't start the player: " + ex.Message);
         }
         return false;
     }
 
-    // ---------- UI refresh (polls player state 5x a second) ----------
+    private static string KeyOf(ProtienpoFile file) => Path.GetFileNameWithoutExtension(file.FilePath);
+
+    private void SavePosition()
+    {
+        if (_player is null || _current is null) return;
+
+        string key = KeyOf(_current);
+        double position = _player.TimePos, duration = _player.Duration;
+        if (Settings.RememberPosition && duration > 60 && position > 15 && position < duration - 15)
+            Settings.Positions[key] = Math.Round(position, 1);
+        else
+            Settings.Positions.Remove(key);
+
+        Settings.Volume = _player.Volume;
+    }
+
+    private void ShowMessage(string text, bool error = true)
+    {
+        MessageText.Text = text;
+        MessageText.Foreground = error ? ErrorBrush : (Brush)FindResource("MutedBrush");
+    }
+
+    /// <summary>On-screen text over the video.</summary>
+    public void Osd(string text) => _player?.ShowText(text);
+
+    // =====================================================================
+    // Control bar refresh (polls player state 5x a second)
+    // =====================================================================
 
     private void RefreshUi()
     {
@@ -114,18 +191,26 @@ public partial class PlayerView : UserControl
 
         double duration = _player.Duration;
         double position = _player.TimePos;
+        double volume = _player.Volume;
 
         _updating = true;
         SeekSlider.Maximum = duration > 0 ? duration : 1;
         if (!_dragging) SeekSlider.Value = Math.Clamp(position, 0, SeekSlider.Maximum);
-        if (!VolumeSlider.IsMouseCaptureWithin) VolumeSlider.Value = Math.Min(_player.Volume, 100);
+        if (!VolumeSlider.IsMouseCaptureWithin) VolumeSlider.Value = Math.Clamp(volume, 0, 200);
         _updating = false;
 
         if (!_dragging) PositionText.Text = FormatTime(position);
-        DurationText.Text = FormatTime(duration);
+        DurationText.Text = _showRemaining && duration > 0 ? "-" + FormatTime(duration - position) : FormatTime(duration);
         PlayPauseButton.Content = _player.Paused || _player.EofReached ? "" : "";
-        MuteButton.Content = _player.Muted || _player.Volume <= 0 ? "" : "";
+        MuteButton.Content = _player.Muted || volume <= 0 ? "" : "";
+        VolumeText.Text = $"{volume:0}%";
         SpeedButton.Content = $"{_player.Speed:0.##}x";
+
+        // Autoplay the next item when this one ends (unless looping).
+        bool eof = _player.EofReached;
+        if (eof && !_wasEof && Settings.AutoplayNext && _player.GetString("loop-file") is "no" or null)
+            NextRequested?.Invoke(this, EventArgs.Empty);
+        _wasEof = eof;
     }
 
     private static string FormatTime(double seconds)
@@ -135,7 +220,9 @@ public partial class PlayerView : UserControl
         return t.TotalHours >= 1 ? t.ToString(@"h\:mm\:ss") : t.ToString(@"m\:ss");
     }
 
-    // ---------- Actions ----------
+    // =====================================================================
+    // Actions and keyboard shortcuts (VLC-style, with on-screen messages)
+    // =====================================================================
 
     public void TogglePlay()
     {
@@ -151,26 +238,44 @@ public partial class PlayerView : UserControl
         }
     }
 
-    private void ChangeVolume(double delta)
-    {
-        if (_player is null) return;
-        _player.SetVolume(Math.Clamp(_player.Volume + delta, 0, 100));
-    }
+    public void ChangeVolume(int delta) =>
+        _player?.CommandString($"osd-msg add volume {delta.ToString(CultureInfo.InvariantCulture)}");
+
+    private void Mpv(string command) => _player?.CommandString(command);
 
     /// <summary>Keyboard shortcuts, routed from the main window. Returns true if handled.</summary>
     public bool HandleKey(Key key)
     {
+        if (key >= Key.D0 && key <= Key.D9) { Mpv($"osd-msg-bar seek {(key - Key.D0) * 10} absolute-percent"); return true; }
+        if (key >= Key.NumPad0 && key <= Key.NumPad9) { Mpv($"osd-msg-bar seek {(key - Key.NumPad0) * 10} absolute-percent"); return true; }
+
         switch (key)
         {
             case Key.Space: TogglePlay(); return true;
-            case Key.Left: _player?.SeekRelative(-5); return true;
-            case Key.Right: _player?.SeekRelative(5); return true;
+            case Key.Left: Mpv("osd-msg-bar seek -5"); return true;
+            case Key.Right: Mpv("osd-msg-bar seek 5"); return true;
             case Key.Up: ChangeVolume(5); return true;
             case Key.Down: ChangeVolume(-5); return true;
-            case Key.M: _player?.ToggleMute(); return true;
+            case Key.M: Mpv("osd-msg cycle mute"); return true;
             case Key.F: FullscreenToggleRequested?.Invoke(this, EventArgs.Empty); return true;
+            case Key.OemOpenBrackets: Mpv("osd-msg add speed -0.1"); return true;
+            case Key.OemCloseBrackets: Mpv("osd-msg add speed 0.1"); return true;
+            case Key.OemPlus: Mpv("osd-msg set speed 1"); return true;
+            case Key.OemPeriod: Mpv("frame-step"); return true;
+            case Key.OemComma: Mpv("frame-back-step"); return true;
+            case Key.N: NextRequested?.Invoke(this, EventArgs.Empty); return true;
+            case Key.P: PreviousRequested?.Invoke(this, EventArgs.Empty); return true;
+            case Key.V: Mpv("osd-msg cycle sub"); return true;
+            case Key.B: Mpv("osd-msg cycle audio"); return true;
+            case Key.G: Mpv("osd-msg add sub-delay -0.05"); return true;
+            case Key.H: Mpv("osd-msg add sub-delay 0.05"); return true;
+            case Key.J: Mpv("osd-msg add audio-delay -0.05"); return true;
+            case Key.K: Mpv("osd-msg add audio-delay 0.05"); return true;
+            case Key.L: Mpv("osd-msg cycle-values loop-file inf no"); return true;
+            case Key.I: OpenFlyout("Info"); return true;
             case Key.Escape:
-                if (IsFullscreen) FullscreenToggleRequested?.Invoke(this, EventArgs.Empty);
+                if (Flyout.IsOpen) Flyout.IsOpen = false;
+                else if (IsFullscreen) FullscreenToggleRequested?.Invoke(this, EventArgs.Empty);
                 else CloseRequested?.Invoke(this, EventArgs.Empty);
                 return true;
             default:
@@ -180,17 +285,21 @@ public partial class PlayerView : UserControl
 
     private void Back_Click(object sender, RoutedEventArgs e) => CloseRequested?.Invoke(this, EventArgs.Empty);
     private void PlayPause_Click(object sender, RoutedEventArgs e) => TogglePlay();
-    private void Back10_Click(object sender, RoutedEventArgs e) => _player?.SeekRelative(-10);
-    private void Forward10_Click(object sender, RoutedEventArgs e) => _player?.SeekRelative(10);
-    private void Mute_Click(object sender, RoutedEventArgs e) => _player?.ToggleMute();
+    private void Back10_Click(object sender, RoutedEventArgs e) => Mpv("osd-msg-bar seek -10");
+    private void Forward10_Click(object sender, RoutedEventArgs e) => Mpv("osd-msg-bar seek 10");
+    private void Previous_Click(object sender, RoutedEventArgs e) => PreviousRequested?.Invoke(this, EventArgs.Empty);
+    private void Next_Click(object sender, RoutedEventArgs e) => NextRequested?.Invoke(this, EventArgs.Empty);
+    private void Mute_Click(object sender, RoutedEventArgs e) => Mpv("osd-msg cycle mute");
     private void Fullscreen_Click(object sender, RoutedEventArgs e) => FullscreenToggleRequested?.Invoke(this, EventArgs.Empty);
+    private void Duration_Click(object sender, MouseButtonEventArgs e) => _showRemaining = !_showRemaining;
 
     private void Speed_Click(object sender, RoutedEventArgs e)
     {
         if (_player is null) return;
         double current = _player.Speed;
-        double next = Speeds.FirstOrDefault(s => s > current + 0.01, Speeds[0]);
+        double next = SpeedSteps.FirstOrDefault(s => s > current + 0.01, SpeedSteps[0]);
         _player.SetSpeed(next);
+        Osd($"Speed {next:0.##}x");
     }
 
     private void Seek_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
@@ -212,5 +321,498 @@ public partial class PlayerView : UserControl
     {
         if (_updating || !IsLoaded) return;
         _player?.SetVolume(e.NewValue);
+        VolumeText.Text = $"{e.NewValue:0}%";
+    }
+
+    // =====================================================================
+    // Settings panel
+    // =====================================================================
+
+    private void Settings_Click(object sender, RoutedEventArgs e) => ToggleFlyout(_flyoutTab);
+    private void Subtitles_Click(object sender, RoutedEventArgs e) => ToggleFlyout("Subtitles");
+
+    private void ToggleFlyout(string tab)
+    {
+        // The click that closed the popup (StaysOpen=False) shouldn't reopen it.
+        if (Flyout.IsOpen || (DateTime.UtcNow - _flyoutClosedAt).TotalMilliseconds < 250)
+        {
+            Flyout.IsOpen = false;
+            return;
+        }
+        OpenFlyout(tab);
+    }
+
+    private void OpenFlyout(string tab)
+    {
+        if (_player is null) return;
+        _flyoutTab = tab;
+        BuildFlyout();
+        Flyout.IsOpen = true;
+    }
+
+    private void BuildFlyout()
+    {
+        FlyoutTabs.Children.Clear();
+        foreach (string tab in Tabs)
+        {
+            var chip = new RadioButton
+            {
+                Content = tab,
+                Style = (Style)FindResource("ChipStyle"),
+                GroupName = "PlayerFlyoutTabs",
+                IsChecked = tab == _flyoutTab,
+                Focusable = false,
+                Margin = new Thickness(0, 0, 6, 6),
+            };
+            chip.Checked += (_, _) =>
+            {
+                _flyoutTab = tab;
+                BuildFlyoutBody();
+            };
+            FlyoutTabs.Children.Add(chip);
+        }
+        BuildFlyoutBody();
+    }
+
+    private void BuildFlyoutBody()
+    {
+        FlyoutBody.Children.Clear();
+        if (_player is not { } player)
+        {
+            AddNote("Nothing is playing.");
+            return;
+        }
+
+        switch (_flyoutTab)
+        {
+            case "Playback": BuildPlaybackTab(player); break;
+            case "Audio": BuildAudioTab(player); break;
+            case "Subtitles": BuildSubtitlesTab(player); break;
+            case "Video": BuildVideoTab(player); break;
+            default: BuildInfoTab(player); break;
+        }
+    }
+
+    // ---------- Playback ----------
+
+    private void BuildPlaybackTab(MpvPlayer p)
+    {
+        AddHeader("Speed");
+        double speed = p.Speed;
+        AddChoices(SpeedSteps.Select(s => ($"{s:0.##}x", s)), s => Math.Abs(speed - s) < 0.01, s => p.SetSpeed(s));
+        AddNote("[ and ] change speed in small steps, = resets it.");
+
+        int chapterCount = p.GetInt("chapter-list/count") ?? 0;
+        if (chapterCount > 0)
+        {
+            AddHeader("Chapters");
+            int currentChapter = p.GetInt("chapter") ?? -1;
+            var chapters = Enumerable.Range(0, chapterCount).Select(i =>
+            {
+                string title = p.GetString($"chapter-list/{i}/title") is { Length: > 0 } t ? t : $"Chapter {i + 1}";
+                double time = p.GetDouble($"chapter-list/{i}/time") ?? 0;
+                return ($"{title} · {FormatTime(time)}", i);
+            });
+            AddChoices(chapters, i => i == currentChapter, i => p.SetProperty("chapter", i.ToString(CultureInfo.InvariantCulture)));
+        }
+
+        AddHeader("Loop");
+        bool loopFile = p.GetString("loop-file") is { } lf && lf != "no";
+        AddToggles(("Loop this file (L)", loopFile, on => p.SetProperty("loop-file", on ? "inf" : "no")));
+
+        double? a = p.GetDouble("ab-loop-a"), b = p.GetDouble("ab-loop-b");
+        AddNote($"A-B repeat:  A = {(a is { } av ? FormatTime(av) : "not set")},  B = {(b is { } bv ? FormatTime(bv) : "not set")}");
+        AddButtons(
+            ("Set A here", () => { p.SetProperty("ab-loop-a", MpvPlayer.Num(p.TimePos)); BuildFlyoutBody(); }),
+            ("Set B here", () => { p.SetProperty("ab-loop-b", MpvPlayer.Num(p.TimePos)); BuildFlyoutBody(); }),
+            ("Clear A-B", () => { p.SetProperty("ab-loop-a", "no"); p.SetProperty("ab-loop-b", "no"); BuildFlyoutBody(); }));
+
+        AddHeader("Frame by frame");
+        AddButtons(
+            ("Previous frame  ( , )", () => p.Command("frame-back-step")),
+            ("Next frame  ( . )", () => p.Command("frame-step")));
+
+        AddHeader("Behaviour");
+        var window = Window.GetWindow(this);
+        AddToggles(
+            ("Play next automatically", Settings.AutoplayNext, on => { Settings.AutoplayNext = on; Settings.Save(); }),
+            ("Remember position", Settings.RememberPosition, on => { Settings.RememberPosition = on; Settings.Save(); }),
+            ("Always on top", window?.Topmost == true, on => { if (window is not null) window.Topmost = on; }));
+
+        AddHeader("Snapshot");
+        AddButtons(("Save current frame as image…", TakeSnapshot));
+    }
+
+    private void TakeSnapshot()
+    {
+        if (_player is null || _current is null) return;
+        Flyout.IsOpen = false;
+
+        string safeTitle = string.Concat(_current.Title.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c));
+        var dialog = new SaveFileDialog
+        {
+            Title = "Save snapshot",
+            Filter = "PNG image|*.png|JPEG image|*.jpg",
+            FileName = $"{safeTitle} {FormatTime(_player.TimePos).Replace(':', '.')}.png",
+        };
+        if (dialog.ShowDialog() == true)
+        {
+            _player.Command("screenshot-to-file", dialog.FileName, "video");
+            Osd("Snapshot saved");
+        }
+    }
+
+    // ---------- Audio ----------
+
+    private void BuildAudioTab(MpvPlayer p)
+    {
+        var tracks = p.GetTracks().Where(t => t.Type == "audio").ToList();
+        AddHeader("Audio track (B to cycle)");
+        if (tracks.Count == 0) AddNote("No audio in this file.");
+        else AddTrackChoices(tracks, "aid", p);
+
+        AddHeader("Volume");
+        AddSlider("Volume", 0, 200, 1, p.Volume, v => $"{v:0}%", v => p.SetVolume(v), 100);
+        AddNote("Above 100% boosts the volume. Very high values can distort.");
+
+        AddHeader("Sync");
+        AddSlider("Audio delay", -5, 5, 0.05, p.GetDouble("audio-delay") ?? 0,
+            v => $"{v:+0.00;-0.00;0.00} s", v => p.SetProperty("audio-delay", MpvPlayer.Num(v)), 0);
+        AddNote("J and K shift audio by 50 ms.");
+
+        AddHeader("Channels");
+        string channels = p.GetString("audio-channels") ?? "auto-safe";
+        AddChoices(new[] { ("Auto", "auto-safe"), ("Stereo", "stereo"), ("Mono", "mono") },
+            c => channels.StartsWith(c, StringComparison.Ordinal), c => p.SetProperty("audio-channels", c));
+
+        AddHeader("Equalizer");
+        AddSlider("Bass", -12, 12, 1, _eqBass, Db, v => { _eqBass = v; ApplyAudioFilters(); }, 0);
+        AddSlider("Mids", -12, 12, 1, _eqMid, Db, v => { _eqMid = v; ApplyAudioFilters(); }, 0);
+        AddSlider("Treble", -12, 12, 1, _eqTreble, Db, v => { _eqTreble = v; ApplyAudioFilters(); }, 0);
+        AddToggles(("Normalize loudness", _normalize, on => { _normalize = on; ApplyAudioFilters(); }));
+        AddNote("Normalize evens out quiet dialogue and loud scenes.");
+    }
+
+    private static string Db(double v) => $"{v:+0;-0;0} dB";
+
+    private void ApplyAudioFilters()
+    {
+        var filters = new List<string>();
+        if (_normalize) filters.Add("lavfi=[dynaudnorm=f=150:g=15]");
+        if (_eqBass != 0) filters.Add($"lavfi=[bass=g={MpvPlayer.Num(_eqBass)}]");
+        if (_eqMid != 0) filters.Add($"lavfi=[equalizer=f=1000:t=q:w=1:g={MpvPlayer.Num(_eqMid)}]");
+        if (_eqTreble != 0) filters.Add($"lavfi=[treble=g={MpvPlayer.Num(_eqTreble)}]");
+        _player?.SetProperty("af", string.Join(",", filters));
+    }
+
+    // ---------- Subtitles ----------
+
+    private void BuildSubtitlesTab(MpvPlayer p)
+    {
+        var tracks = p.GetTracks().Where(t => t.Type == "sub").ToList();
+        AddHeader("Subtitle track (V to cycle)");
+        if (tracks.Count == 0) AddNote("No subtitles in this file. You can load a .srt / .ass file.");
+        else AddTrackChoices(tracks, "sid", p);
+        AddButtons(("Load subtitle file…", LoadSubtitleFile));
+
+        AddHeader("Timing");
+        AddSlider("Delay", -10, 10, 0.05, p.GetDouble("sub-delay") ?? 0,
+            v => $"{v:+0.00;-0.00;0.00} s", v => p.SetProperty("sub-delay", MpvPlayer.Num(v)), 0);
+        AddNote("G and H shift subtitles by 50 ms.");
+
+        AddHeader("Look");
+        AddSlider("Size", 0.5, 3, 0.05, p.GetDouble("sub-scale") ?? 1, v => $"{v:0.00}x", v =>
+        {
+            p.SetProperty("sub-scale", MpvPlayer.Num(v));
+            Settings.SubtitleScale = v;
+        }, 1);
+        AddSlider("Position", 0, 150, 1, p.GetDouble("sub-pos") ?? 100, v => $"{v:0}",
+            v => p.SetProperty("sub-pos", MpvPlayer.Num(v)), 100);
+        AddNote("Position 100 is the bottom of the video; lower moves subtitles up.");
+    }
+
+    private async void LoadSubtitleFile()
+    {
+        if (_player is null) return;
+        Flyout.IsOpen = false;
+
+        var dialog = new OpenFileDialog
+        {
+            Title = "Load subtitles",
+            Filter = "Subtitles|*.srt;*.ass;*.ssa;*.vtt;*.sub|All files|*.*",
+        };
+        if (dialog.ShowDialog() != true) return;
+
+        _player.Command("sub-add", dialog.FileName, "select");
+        Osd("Subtitles loaded");
+        await Task.Delay(300); // let mpv add the track before we list tracks again
+        OpenFlyout("Subtitles");
+    }
+
+    // ---------- Video ----------
+
+    private void BuildVideoTab(MpvPlayer p)
+    {
+        AddHeader("Aspect ratio");
+        AddChoices(new[] { ("Default", "no"), ("16:9", "16:9"), ("4:3", "4:3"), ("21:9", "2.33"), ("2.35:1", "2.35"), ("1:1", "1:1"), ("5:4", "5:4") },
+            v => v == _aspect, v => { _aspect = v; p.SetProperty("video-aspect-override", v); });
+
+        AddHeader("Fit to window");
+        AddChoices(new[] { ("Fit", "fit"), ("Fill (crop edges)", "fill"), ("Stretch", "stretch") },
+            v => v == _fit, v => { _fit = v; ApplyFit(p); });
+
+        AddHeader("Zoom and rotate");
+        AddSlider("Zoom", -1, 2, 0.05, p.GetDouble("video-zoom") ?? 0, v => $"{Math.Pow(2, v) * 100:0}%",
+            v => p.SetProperty("video-zoom", MpvPlayer.Num(v)), 0);
+        int rotation = p.GetInt("video-rotate") ?? 0;
+        AddChoices(new[] { ("0°", 0), ("90°", 90), ("180°", 180), ("270°", 270) },
+            r => r == rotation, r => p.SetProperty("video-rotate", r.ToString(CultureInfo.InvariantCulture)));
+
+        AddHeader("Picture");
+        foreach (var (label, property) in new[] { ("Brightness", "brightness"), ("Contrast", "contrast"),
+                     ("Saturation", "saturation"), ("Gamma", "gamma"), ("Hue", "hue") })
+        {
+            AddSlider(label, -100, 100, 1, p.GetDouble(property) ?? 0, v => $"{v:0}",
+                v => p.SetProperty(property, MpvPlayer.Num(v)), 0);
+        }
+
+        AddHeader("Other");
+        AddToggles(("Deinterlace", _deinterlace, on => { _deinterlace = on; p.SetProperty("deinterlace", on ? "yes" : "no"); }));
+        AddButtons(("Reset all video settings", () => ResetVideo(p)));
+    }
+
+    private void ApplyFit(MpvPlayer p)
+    {
+        p.SetProperty("keepaspect", _fit == "stretch" ? "no" : "yes");
+        p.SetProperty("panscan", _fit == "fill" ? "1" : "0");
+    }
+
+    private void ResetVideo(MpvPlayer p)
+    {
+        _aspect = "no";
+        _fit = "fit";
+        _deinterlace = false;
+        p.SetProperty("video-aspect-override", "no");
+        ApplyFit(p);
+        p.SetProperty("video-zoom", "0");
+        p.SetProperty("video-rotate", "0");
+        foreach (string prop in new[] { "brightness", "contrast", "saturation", "gamma", "hue" })
+            p.SetProperty(prop, "0");
+        p.SetProperty("deinterlace", "no");
+        BuildFlyoutBody();
+    }
+
+    // ---------- Info ----------
+
+    private void BuildInfoTab(MpvPlayer p)
+    {
+        AddHeader("File");
+        AddInfo("Title", _current?.Title);
+        AddInfo("Original name", _current?.OriginalName);
+        if (_current is not null) AddInfo("Size", LibraryItem.FormatSize(_current.PayloadLength));
+        AddInfo("Container", p.GetString("file-format"));
+        if (p.Duration > 0) AddInfo("Duration", FormatTime(p.Duration));
+
+        string? width = p.GetString("width"), height = p.GetString("height");
+        if (width is not null)
+        {
+            AddHeader("Video");
+            AddInfo("Codec", p.GetString("video-codec"));
+            AddInfo("Resolution", $"{width} × {height}");
+            if (p.GetDouble("container-fps") is { } fps) AddInfo("Frame rate", $"{fps:0.###} fps");
+            AddInfo("Bitrate", Bitrate(p.GetDouble("video-bitrate")));
+            AddInfo("Hardware decoding", p.GetString("hwdec-current") is { Length: > 0 } hw and not "no" ? hw : "off");
+        }
+
+        if (p.GetString("audio-codec-name") is not null)
+        {
+            AddHeader("Audio");
+            AddInfo("Codec", p.GetString("audio-codec-name"));
+            if (p.GetInt("audio-params/samplerate") is { } rate) AddInfo("Sample rate", $"{rate:N0} Hz");
+            AddInfo("Channels", p.GetString("audio-params/channel-count"));
+            AddInfo("Bitrate", Bitrate(p.GetDouble("audio-bitrate")));
+        }
+    }
+
+    private static string? Bitrate(double? bitsPerSecond) => bitsPerSecond switch
+    {
+        null or <= 0 => null,
+        >= 1_000_000 => $"{bitsPerSecond / 1_000_000:0.0} Mbps",
+        _ => $"{bitsPerSecond / 1000:0} kbps",
+    };
+
+    // =====================================================================
+    // Panel building helpers
+    // =====================================================================
+
+    private Brush Muted => (Brush)FindResource("MutedBrush");
+
+    private void AddHeader(string text)
+    {
+        FlyoutBody.Children.Add(new TextBlock
+        {
+            Text = text.ToUpperInvariant(),
+            FontSize = 11,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = Muted,
+            Margin = new Thickness(0, FlyoutBody.Children.Count == 0 ? 0 : 14, 0, 6),
+        });
+    }
+
+    private void AddNote(string text)
+    {
+        FlyoutBody.Children.Add(new TextBlock
+        {
+            Text = text,
+            FontSize = 11,
+            Foreground = Muted,
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 0, 0, 6),
+        });
+    }
+
+    private void AddChoices<T>(IEnumerable<(string Label, T Value)> options, Func<T, bool> isSelected, Action<T> onSelect)
+    {
+        var wrap = new WrapPanel();
+        string group = Guid.NewGuid().ToString("N");
+        foreach (var (label, value) in options)
+        {
+            var chip = new RadioButton
+            {
+                Content = label,
+                Style = (Style)FindResource("ChipStyle"),
+                GroupName = group,
+                IsChecked = isSelected(value),
+                Focusable = false,
+                Margin = new Thickness(0, 0, 6, 6),
+            };
+            chip.Checked += (_, _) => onSelect(value);
+            wrap.Children.Add(chip);
+        }
+        FlyoutBody.Children.Add(wrap);
+    }
+
+    private void AddTrackChoices(List<MpvTrack> tracks, string property, MpvPlayer p)
+    {
+        var options = new List<(string, int)> { ("Off", -1) };
+        options.AddRange(tracks.Select(t => (t.Label, t.Id)));
+        bool anySelected = tracks.Any(t => t.Selected);
+        AddChoices(options,
+            id => id < 0 ? !anySelected : tracks.Any(t => t.Id == id && t.Selected),
+            id => p.SetProperty(property, id < 0 ? "no" : id.ToString(CultureInfo.InvariantCulture)));
+    }
+
+    private void AddToggles(params (string Label, bool IsOn, Action<bool> OnChange)[] toggles)
+    {
+        var wrap = new WrapPanel();
+        foreach (var (label, isOn, onChange) in toggles)
+        {
+            var chip = new CheckBox
+            {
+                Content = label,
+                Style = (Style)FindResource("ChipStyle"),
+                IsChecked = isOn,
+                Focusable = false,
+                Margin = new Thickness(0, 0, 6, 6),
+            };
+            chip.Checked += (_, _) => onChange(true);
+            chip.Unchecked += (_, _) => onChange(false);
+            wrap.Children.Add(chip);
+        }
+        FlyoutBody.Children.Add(wrap);
+    }
+
+    private void AddButtons(params (string Label, Action OnClick)[] buttons)
+    {
+        var wrap = new WrapPanel();
+        foreach (var (label, onClick) in buttons)
+        {
+            var button = new Button { Content = label, Style = (Style)FindResource("PillButton") };
+            button.Click += (_, _) => onClick();
+            wrap.Children.Add(button);
+        }
+        FlyoutBody.Children.Add(wrap);
+    }
+
+    private void AddSlider(string label, double min, double max, double step, double value,
+        Func<double, string> format, Action<double> onChange, double resetTo)
+    {
+        var grid = new Grid { Margin = new Thickness(0, 0, 0, 2) };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(92) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(62) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var name = new TextBlock { Text = label, FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
+        var slider = new Slider
+        {
+            Style = (Style)FindResource("MediaSlider"),
+            Minimum = min,
+            Maximum = max,
+            TickFrequency = step,
+            IsSnapToTickEnabled = true,
+            SmallChange = step,
+            LargeChange = step * 5,
+            Value = Math.Clamp(value, min, max),
+            Margin = new Thickness(6, 0, 6, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        var text = new TextBlock
+        {
+            Text = format(slider.Value),
+            FontSize = 12,
+            Foreground = Muted,
+            TextAlignment = TextAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        var reset = new Button
+        {
+            Content = "",
+            Style = (Style)FindResource("IconButton"),
+            FontSize = 11,
+            Height = 28,
+            MinWidth = 28,
+            Margin = new Thickness(4, 0, 0, 0),
+            ToolTip = "Reset",
+        };
+
+        slider.ValueChanged += (_, e) =>
+        {
+            text.Text = format(e.NewValue);
+            onChange(e.NewValue);
+        };
+        reset.Click += (_, _) => slider.Value = resetTo;
+
+        Grid.SetColumn(slider, 1);
+        Grid.SetColumn(text, 2);
+        Grid.SetColumn(reset, 3);
+        grid.Children.Add(name);
+        grid.Children.Add(slider);
+        grid.Children.Add(text);
+        grid.Children.Add(reset);
+        FlyoutBody.Children.Add(grid);
+    }
+
+    private void AddInfo(string label, string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return;
+
+        var grid = new Grid { Margin = new Thickness(0, 0, 0, 4) };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(130) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        var name = new TextBlock { Text = label, FontSize = 12, Foreground = Muted };
+        var content = new TextBlock { Text = value, FontSize = 12, TextWrapping = TextWrapping.Wrap };
+        Grid.SetColumn(content, 1);
+        grid.Children.Add(name);
+        grid.Children.Add(content);
+        FlyoutBody.Children.Add(grid);
+    }
+
+    private static Brush Frozen(Color color)
+    {
+        var brush = new SolidColorBrush(color);
+        brush.Freeze();
+        return brush;
     }
 }

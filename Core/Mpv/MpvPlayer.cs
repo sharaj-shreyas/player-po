@@ -34,6 +34,10 @@ public sealed unsafe class MpvPlayer : IDisposable
         SetOption("force-window", "yes");     // keep the surface for audio files too
         SetOption("audio-display", "embedded-first"); // show album art if the file has it
         SetOption("hwdec", "auto-safe");
+        SetOption("volume-max", "200");       // volume boost up to 200%
+        SetOption("osd-font-size", "40");
+        SetOption("osd-duration", "1200");
+        SetOption("sub-auto", "no");          // never scan the vault folder for subtitle files
         SetOption("cache-on-disk", "no");     // never spill to disk
         SetOption("save-position-on-quit", "no");
 
@@ -110,6 +114,52 @@ public sealed unsafe class MpvPlayer : IDisposable
         }
     }
 
+    /// <summary>Runs a command written like an input.conf line, e.g. "osd-msg add volume 5".</summary>
+    public void CommandString(string command)
+    {
+        if (_disposed) return;
+        int result = MpvNative.mpv_command_string(_ctx, command);
+        if (result < 0) Log?.Invoke($"'{command}' failed: {MpvNative.ErrorString(result)}");
+    }
+
+    /// <summary>Shows a short message on the video, like VLC's on-screen text.</summary>
+    public void ShowText(string text, int milliseconds = 1500) =>
+        Command("show-text", text, milliseconds.ToString(CultureInfo.InvariantCulture));
+
+    public string? GetString(string name)
+    {
+        if (_disposed) return null;
+        IntPtr value = MpvNative.mpv_get_property_string(_ctx, name);
+        if (value == IntPtr.Zero) return null;
+        try { return Marshal.PtrToStringUTF8(value); }
+        finally { MpvNative.mpv_free(value); }
+    }
+
+    public double? GetDouble(string name) =>
+        double.TryParse(GetString(name), NumberStyles.Float, CultureInfo.InvariantCulture, out double v) ? v : null;
+
+    public int? GetInt(string name) =>
+        double.TryParse(GetString(name), NumberStyles.Float, CultureInfo.InvariantCulture, out double v) ? (int)Math.Round(v) : null;
+
+    public bool GetFlag(string name) => GetString(name) == "yes";
+
+    /// <summary>All audio, video and subtitle tracks of the current file.</summary>
+    public List<MpvTrack> GetTracks()
+    {
+        var tracks = new List<MpvTrack>();
+        int count = GetInt("track-list/count") ?? 0;
+        for (int i = 0; i < count; i++)
+        {
+            string p = $"track-list/{i}/";
+            string? type = GetString(p + "type");
+            int? id = GetInt(p + "id");
+            if (type is null || id is null) continue;
+            tracks.Add(new MpvTrack(id.Value, type, GetString(p + "title"), GetString(p + "lang"),
+                GetString(p + "codec"), GetFlag(p + "selected"), GetFlag(p + "external")));
+        }
+        return tracks;
+    }
+
     public void SetProperty(string name, string value)
     {
         if (_disposed) return;
@@ -123,7 +173,7 @@ public sealed unsafe class MpvPlayer : IDisposable
         if (result < 0) System.Diagnostics.Debug.WriteLine($"mpv option {name}={value} ignored: {MpvNative.ErrorString(result)}");
     }
 
-    private static string Num(double value) => value.ToString("0.###", CultureInfo.InvariantCulture);
+    public static string Num(double value) => value.ToString("0.###", CultureInfo.InvariantCulture);
 
     // ---------- Events ----------
 
@@ -192,5 +242,20 @@ public sealed unsafe class MpvPlayer : IDisposable
         _eventThread.Join(1000);
         MpvNative.mpv_terminate_destroy(_ctx);
         _ctx = IntPtr.Zero;
+    }
+}
+
+public sealed record MpvTrack(int Id, string Type, string? Title, string? Language, string? Codec, bool Selected, bool External)
+{
+    public string Label
+    {
+        get
+        {
+            var parts = new List<string> { string.IsNullOrWhiteSpace(Title) ? $"Track {Id}" : Title };
+            if (!string.IsNullOrWhiteSpace(Language)) parts.Add(Language.ToUpperInvariant());
+            if (!string.IsNullOrWhiteSpace(Codec)) parts.Add(Codec);
+            if (External) parts.Add("file");
+            return string.Join(" · ", parts);
+        }
     }
 }

@@ -15,6 +15,8 @@ namespace PlayerPo;
 public partial class MainWindow : Window
 {
     private readonly Vault _vault = Vault.Default();
+    private readonly AppSettings _settings = AppSettings.Load();
+    private LibraryItem? _nowPlaying;
     private readonly ObservableCollection<LibraryItem> _items = new();
     private readonly ICollectionView _view;
 
@@ -33,9 +35,16 @@ public partial class MainWindow : Window
         Library.ItemsSource = _view;
 
         ProtienpoProtocol.VaultRoot = _vault.Root;
+        Player.Settings = _settings;
         Player.CloseRequested += (_, _) => ClosePlayer();
         Player.FullscreenToggleRequested += (_, _) => SetFullscreen(!_fullscreen);
-        Closing += (_, _) => Player.Shutdown();
+        Player.NextRequested += (_, _) => PlayAdjacent(1);
+        Player.PreviousRequested += (_, _) => PlayAdjacent(-1);
+        Closing += (_, _) =>
+        {
+            Player.Shutdown();
+            _settings.Save();
+        };
 
         Loaded += async (_, _) => await LoadLibraryAsync();
     }
@@ -220,6 +229,7 @@ public partial class MainWindow : Window
                 break;
             case MediaKind.Video:
             case MediaKind.Audio:
+                _nowPlaying = item;
                 _ = Player.OpenAsync(item.Source);
                 SetStatus($"Playing {item.Title}");
                 break;
@@ -273,7 +283,34 @@ public partial class MainWindow : Window
         SetFullscreen(false);
         Player.Stop();
         Player.Visibility = Visibility.Collapsed;
+        _nowPlaying = null;
         Library.Focus();
+    }
+
+    /// <summary>Next / previous video or audio in the library, in the order currently shown.</summary>
+    private void PlayAdjacent(int direction)
+    {
+        var playable = _view.Cast<LibraryItem>()
+            .Where(i => i.Kind is MediaKind.Video or MediaKind.Audio)
+            .ToList();
+        int index = _nowPlaying is null ? -1 : playable.IndexOf(_nowPlaying);
+        int target = index + direction;
+
+        if (target < 0 || target >= playable.Count)
+        {
+            Player.Osd(direction > 0 ? "End of list" : "Start of list");
+            return;
+        }
+
+        Library.SelectedItem = playable[target];
+        OpenItem(playable[target]);
+    }
+
+    private void Window_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
+    {
+        if (Player.Visibility != Visibility.Visible || Player.IsFlyoutOpen) return;
+        Player.ChangeVolume(e.Delta > 0 ? 5 : -5);
+        e.Handled = true;
     }
 
     private void SetFullscreen(bool on)

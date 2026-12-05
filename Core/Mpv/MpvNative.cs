@@ -39,6 +39,18 @@ internal static class MpvNative
         [MarshalAs(UnmanagedType.LPUTF8Str)] string name,
         [MarshalAs(UnmanagedType.LPUTF8Str)] string data);
 
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    public static extern IntPtr mpv_get_property_string(IntPtr ctx,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string name);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    public static extern void mpv_free(IntPtr data);
+
+    /// <summary>Same syntax as an input.conf line, so prefixes like osd-msg work.</summary>
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int mpv_command_string(IntPtr ctx,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string args);
+
     /// <summary>args: pointer to a NULL-terminated array of UTF-8 strings.</summary>
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     public static extern int mpv_command(IntPtr ctx, IntPtr args);

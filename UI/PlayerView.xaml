@@ -17,7 +17,7 @@
                 <Button DockPanel.Dock="Left" Style="{StaticResource IconButton}" Content="&#xE72B;"
                         ToolTip="Back to library (Esc)" Click="Back_Click"/>
                 <TextBlock x:Name="MessageText" DockPanel.Dock="Right" FontSize="12" Margin="12,0"
-                           Foreground="#FFE0807A" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="520"/>
+                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="520"/>
                 <TextBlock x:Name="TitleText" FontSize="15" FontWeight="SemiBold" Margin="8,0"
                            VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
             </DockPanel>
@@ -36,14 +36,15 @@
                         <ColumnDefinition Width="*"/>
                         <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
-                    <TextBlock x:Name="PositionText" Text="0:00" Width="60" FontSize="12"
+                    <TextBlock x:Name="PositionText" Text="0:00" Width="64" FontSize="12"
                                Foreground="{StaticResource MutedBrush}" VerticalAlignment="Center"/>
                     <Slider x:Name="SeekSlider" Grid.Column="1" Style="{StaticResource MediaSlider}"
                             Minimum="0" Maximum="1" Margin="8,0"
                             ValueChanged="Seek_ValueChanged"
                             Thumb.DragStarted="Seek_DragStarted" Thumb.DragCompleted="Seek_DragCompleted"/>
-                    <TextBlock x:Name="DurationText" Grid.Column="2" Text="0:00" Width="60" FontSize="12" TextAlignment="Right"
-                               Foreground="{StaticResource MutedBrush}" VerticalAlignment="Center"/>
+                    <TextBlock x:Name="DurationText" Grid.Column="2" Text="0:00" Width="64" FontSize="12" TextAlignment="Right"
+                               Foreground="{StaticResource MutedBrush}" VerticalAlignment="Center" Cursor="Hand"
+                               ToolTip="Click: total / remaining time" MouseLeftButtonDown="Duration_Click"/>
                 </Grid>
 
                 <Grid Margin="0,4,0,0">
@@ -53,32 +54,63 @@
                         <ColumnDefinition Width="*"/>
                     </Grid.ColumnDefinitions>
 
+                    <!-- Volume (up to 200% boost) -->
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                         <Button x:Name="MuteButton" Style="{StaticResource IconButton}" Content="&#xE767;"
                                 ToolTip="Mute (M)" Click="Mute_Click"/>
-                        <Slider x:Name="VolumeSlider" Style="{StaticResource MediaSlider}" Width="110"
-                                Minimum="0" Maximum="100" Value="100" Margin="4,0,0,0"
+                        <Slider x:Name="VolumeSlider" Style="{StaticResource MediaSlider}" Width="120"
+                                Minimum="0" Maximum="200" Value="100" Margin="4,0,0,0"
+                                ToolTip="Volume (Up/Down, mouse wheel). Above 100% boosts."
                                 VerticalAlignment="Center" ValueChanged="Volume_ValueChanged"/>
+                        <TextBlock x:Name="VolumeText" Text="100%" Width="44" Margin="8,0,0,0" FontSize="12"
+                                   Foreground="{StaticResource MutedBrush}" VerticalAlignment="Center"/>
                     </StackPanel>
 
+                    <!-- Transport -->
                     <StackPanel Grid.Column="1" Orientation="Horizontal">
+                        <Button Style="{StaticResource IconButton}" Content="&#xE892;"
+                                ToolTip="Previous (P)" Click="Previous_Click"/>
                         <Button Style="{StaticResource IconButton}" FontFamily="Segoe UI" FontSize="12" Content="-10s"
                                 ToolTip="Back 10 seconds (Left = 5 s)" Click="Back10_Click"/>
                         <Button x:Name="PlayPauseButton" Style="{StaticResource IconButton}" FontSize="20"
-                                Width="48" Height="48" Margin="10,0" Content="&#xE769;"
+                                Width="48" Height="48" Margin="8,0" Content="&#xE769;"
                                 ToolTip="Play / pause (Space)" Click="PlayPause_Click"/>
                         <Button Style="{StaticResource IconButton}" FontFamily="Segoe UI" FontSize="12" Content="+10s"
                                 ToolTip="Forward 10 seconds (Right = 5 s)" Click="Forward10_Click"/>
+                        <Button Style="{StaticResource IconButton}" Content="&#xE893;"
+                                ToolTip="Next (N)" Click="Next_Click"/>
                     </StackPanel>
 
+                    <!-- Speed, subtitles, settings, fullscreen -->
                     <StackPanel Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
                         <Button x:Name="SpeedButton" Style="{StaticResource IconButton}" FontFamily="Segoe UI" FontSize="12"
-                                Content="1x" ToolTip="Playback speed" Click="Speed_Click"/>
+                                Content="1x" ToolTip="Playback speed ([ and ] to change, = to reset)" Click="Speed_Click"/>
+                        <Button Style="{StaticResource IconButton}" Content="&#xE7F0;"
+                                ToolTip="Subtitles (V to cycle)" Click="Subtitles_Click"/>
+                        <Button x:Name="SettingsButton" Style="{StaticResource IconButton}" Content="&#xE713;"
+                                ToolTip="Audio, video, playback and info" Click="Settings_Click"/>
                         <Button x:Name="FullscreenButton" Style="{StaticResource IconButton}" Content="&#xE740;"
                                 ToolTip="Fullscreen (F)" Click="Fullscreen_Click"/>
                     </StackPanel>
                 </Grid>
             </StackPanel>
         </Border>
+
+        <!-- Settings panel. A Popup is its own window, so it can sit on top of the video. -->
+        <Popup x:Name="Flyout" PlacementTarget="{Binding ElementName=SettingsButton}" Placement="Top"
+               HorizontalOffset="-362" VerticalOffset="-10" StaysOpen="False" AllowsTransparency="True"
+               PopupAnimation="Fade">
+            <Border Width="400" MaxHeight="520" Background="{StaticResource SurfaceBrush}"
+                    BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="12" Padding="14"
+                    TextElement.Foreground="{StaticResource TextBrush}" TextElement.FontFamily="Segoe UI">
+                <DockPanel>
+                    <WrapPanel x:Name="FlyoutTabs" DockPanel.Dock="Top" Margin="0,0,0,6"/>
+                    <Border DockPanel.Dock="Top" Height="1" Background="{StaticResource BorderBrush}" Margin="0,0,0,10"/>
+                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                        <StackPanel x:Name="FlyoutBody" Margin="0,0,8,0"/>
+                    </ScrollViewer>
+                </DockPanel>
+            </Border>
+        </Popup>
     </Grid>
 </UserControl>
