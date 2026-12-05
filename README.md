@@ -41,6 +41,7 @@ Core/
   Mpv/ProtienpoProtocol.cs   protienpo:// stream callbacks (read/seek/size/close in RAM)
   Pdf/PdfThumbnailer.cs      first-page thumbnail via Windows.Data.Pdf (in memory)
   Mpv/MpvThumbnailer.cs      hidden mpv, software render API, one frame to JPEG in memory
+  LibraryIndex.cs            collections, playlists, private space + PIN hash (scrambled library.idx)
   AppSettings.cs             PlayerPo.settings.json (volume, EQ, resume points by vault id)
 UI/
   LibraryItem.cs             grid card model, thumbnail decoded from bytes
@@ -48,9 +49,15 @@ UI/
   PlayerView.xaml(.cs)       player screen: control bar, settings panel, shortcuts
   VideoOverlay.cs            transparent window over the video: clicks, floating fullscreen controls
   InputDialog.cs             small dark text dialog (rename)
+  ChoiceDialog.cs            pick or create a collection / playlist
+  PinDialog.cs               private space PIN
+  ThemeManager.cs            built-in + custom JSON themes, live switching
+  ThemesDialog.cs            theme picker with previews
+  ImageViewer.xaml(.cs)      image viewer: navigate, zoom, pan, rotate, slideshow
   DocumentView.xaml(.cs)     PDF viewer (virtualized pages, zoom) and text viewer
   PdfPageItem.cs             one PDF page: size, zoom, bitmap rendered only while on screen
-Themes/Dark.xaml             dark theme, chips, cards, slim scrollbars
+Themes/Colors.xaml           default colour palette (replaced at runtime by the chosen theme)
+Themes/Styles.xaml           control styles: chips, cards, sidebar, menus, sliders (DynamicResource colours)
 MainWindow.xaml(.cs)         library grid, filters, search, import, drag and drop, image viewer
 ```
 
@@ -106,6 +113,31 @@ vault id, never by title).
 PDFs open in-app with Windows' built-in PDF engine (Windows.Data.Pdf), reading straight from RAM:
 scroll, Ctrl+wheel or +/- to zoom, 0 to fit width. Text files (.txt .md .csv .json .log) open as text.
 Word, Excel and PowerPoint files offer "Export original", since Windows has no offline viewer for them.
+
+## Library
+
+- Sidebar: All items, Continue watching, Collections, Playlists (and the private space when unlocked).
+- Sort by name, date added, size or type. Ctrl/Shift-click to select several cards, then right-click for
+  bulk export (to a folder), delete, add to collection/playlist, regenerate thumbnails.
+- Importing while a collection or playlist is open adds the new files to it.
+- Collections, playlists and the private space are stored scrambled in `Vault\library.idx`.
+
+## Private space
+
+Ctrl+Shift+H opens it (first time: set a PIN). Nothing in the UI shows it exists while locked.
+When unlocked, right-click items → Move to private space. Locks again with Ctrl+Shift+H, the Lock
+button, or when the app closes. The PIN (PBKDF2-SHA256) only gates Player Po's UI; files on disk use the
+same scrambling as the rest of the vault, not real encryption.
+
+## Themes
+
+⋯ → Themes: Midnight, OLED Black, Ocean, Rose, Forest, Light. Custom themes: .json files in a `Themes`
+folder next to PlayerPo.exe (⋯ → Themes → Open themes folder creates an example).
+
+## Image viewer
+
+Left/Right next/previous, wheel zooms at the pointer, drag to pan, double-click fit/100%, 0 fit, 1 actual
+size, R rotate, Space slideshow, F fullscreen. Animated GIFs, WebP and HEIC play through mpv.
 
 ## Phases
 

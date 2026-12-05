@@ -21,7 +21,7 @@ public sealed class VideoOverlay : Window
         ShowInTaskbar = false;
         ShowActivated = false;
         Background = new SolidColorBrush(Color.FromArgb(1, 0, 0, 0));
-        Foreground = (Brush)Application.Current.FindResource("TextBrush");
+        SetResourceReference(ForegroundProperty, "TextBrush");
         FontFamily = new FontFamily("Segoe UI");
         Content = Root;
     }

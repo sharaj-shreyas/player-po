@@ -18,8 +18,8 @@ public sealed class InputDialog : Window
         ResizeMode = ResizeMode.NoResize;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         ShowInTaskbar = false;
-        Background = (Brush)FindResource("SurfaceBrush");
-        Foreground = (Brush)FindResource("TextBrush");
+        SetResourceReference(BackgroundProperty, "SurfaceBrush");
+        SetResourceReference(ForegroundProperty, "TextBrush");
         FontFamily = new FontFamily("Segoe UI");
 
         _box = new TextBox { Text = initialValue, Style = (Style)FindResource("InputBox"), Margin = new Thickness(0, 0, 0, 18) };

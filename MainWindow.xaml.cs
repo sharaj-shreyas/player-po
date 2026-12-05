@@ -1,10 +1,10 @@
+using System.Collections;
 using System.Collections.ObjectModel;
-using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Data;
 using System.Windows.Input;
-using System.Windows.Media.Imaging;
 using Microsoft.Win32;
 using PlayerPo.Core;
 using PlayerPo.Core.Mpv;
@@ -12,36 +12,54 @@ using PlayerPo.UI;
 
 namespace PlayerPo;
 
+public enum LibraryViewKind { All, Continue, Collection, Playlist, Private }
+
 public partial class MainWindow : Window
 {
     private readonly Vault _vault = Vault.Default();
     private readonly AppSettings _settings = AppSettings.Load();
-    private LibraryItem? _nowPlaying;
+    private readonly LibraryIndex _index;
     private readonly ObservableCollection<LibraryItem> _items = new();
-    private readonly ICollectionView _view;
+    private readonly ListCollectionView _view;
 
+    private LibraryItem? _nowPlaying;
     private MediaKind? _kindFilter;
     private string _search = "";
     private bool _importing;
     private bool _fullscreen;
+    private bool _unlocked;
     private WindowState _windowStateBeforeFullscreen;
+
+    // Current sidebar view
+    private LibraryViewKind _viewKind = LibraryViewKind.All;
+    private string? _viewName;
+    private HashSet<string> _viewSet = new();
+    private Dictionary<string, int> _viewOrder = new();
 
     public MainWindow()
     {
         InitializeComponent();
+        _index = LibraryIndex.Load(_vault.Root);
 
-        _view = CollectionViewSource.GetDefaultView(_items);
+        _view = (ListCollectionView)CollectionViewSource.GetDefaultView(_items);
         _view.Filter = Matches;
         Library.ItemsSource = _view;
 
         ProtienpoProtocol.VaultRoot = _vault.Root;
+
         Player.Settings = _settings;
         Player.CloseRequested += (_, _) => ClosePlayer();
         Player.FullscreenToggleRequested += (_, _) => SetFullscreen(!_fullscreen);
         Player.NextRequested += (_, _) => PlayAdjacent(1);
         Player.PreviousRequested += (_, _) => PlayAdjacent(-1);
+
         DocView.CloseRequested += (_, _) => CloseDocument();
         DocView.ExportRequested += async (_, file) => await ExportFileAsync(file);
+
+        ImageView.CloseRequested += (_, _) => CloseImageViewer();
+        ImageView.FullscreenToggleRequested += (_, _) => SetFullscreen(!_fullscreen);
+        ImageView.OpenInPlayerRequested += (_, item) => PlayItem(item, loop: true);
+
         Closing += (_, _) =>
         {
             Player.Shutdown();
@@ -51,47 +69,159 @@ public partial class MainWindow : Window
         Loaded += async (_, _) => await LoadLibraryAsync();
     }
 
-    // ---------- Library ----------
+    // =====================================================================
+    // Library loading, filtering, sorting
+    // =====================================================================
 
     private async Task LoadLibraryAsync()
     {
         SetStatus("Loading vault…");
-        var items = await Task.Run(() => _vault.LoadAll()
-            .Select(f => new LibraryItem(f))
-            .OrderBy(i => i.Title, StringComparer.CurrentCultureIgnoreCase)
-            .ToList());
+        var items = await Task.Run(() => _vault.LoadAll().Select(f => new LibraryItem(f)).ToList());
 
-        foreach (var item in items) _items.Add(item);
-        RefreshView();
-        SetStatus($"{_items.Count} item{(_items.Count == 1 ? "" : "s")} in vault");
+        foreach (var item in items)
+        {
+            item.UpdateProgress(_settings);
+            _items.Add(item);
+        }
+
+        // Drop references to items that no longer exist.
+        var ids = new HashSet<string>(_items.Select(i => i.Id));
+        foreach (var list in _index.Collections.Concat(_index.Playlists)) list.Items.RemoveAll(id => !ids.Contains(id));
+        _index.Hidden.RemoveWhere(id => !ids.Contains(id));
+
+        SetView(LibraryViewKind.All, null);
+        int visible = _items.Count(i => !_index.Hidden.Contains(i.Id));
+        SetStatus($"{visible} item{(visible == 1 ? "" : "s")} in vault");
     }
 
     private bool Matches(object obj)
     {
         if (obj is not LibraryItem item) return false;
+
+        bool hidden = _index.Hidden.Contains(item.Id);
+        if (_viewKind == LibraryViewKind.Private)
+        {
+            if (!_unlocked || !hidden) return false;
+        }
+        else if (hidden)
+        {
+            return false; // private items never show outside the private space
+        }
+
+        switch (_viewKind)
+        {
+            case LibraryViewKind.Continue when !_settings.Positions.ContainsKey(item.Id):
+            case LibraryViewKind.Collection or LibraryViewKind.Playlist when !_viewSet.Contains(item.Id):
+                return false;
+        }
+
         if (_kindFilter is { } kind && item.Kind != kind) return false;
         return _search.Length == 0 || item.Title.Contains(_search, StringComparison.CurrentCultureIgnoreCase);
     }
 
+    private void SetView(LibraryViewKind kind, string? name)
+    {
+        _viewKind = kind;
+        _viewName = name;
+        _viewSet = new HashSet<string>();
+        _viewOrder = new Dictionary<string, int>();
+
+        ItemList? list = kind switch
+        {
+            LibraryViewKind.Collection when name is not null => _index.FindCollection(name),
+            LibraryViewKind.Playlist when name is not null => _index.FindPlaylist(name),
+            _ => null,
+        };
+        if (list is not null)
+        {
+            _viewSet = new HashSet<string>(list.Items);
+            for (int i = 0; i < list.Items.Count; i++) _viewOrder.TryAdd(list.Items[i], i);
+        }
+        else if (kind is LibraryViewKind.Collection or LibraryViewKind.Playlist)
+        {
+            _viewKind = LibraryViewKind.All; // list was deleted
+            _viewName = null;
+        }
+
+        ApplySort();
+        RebuildViewHeader();
+        RebuildSidebar();
+        RefreshView();
+    }
+
+    private void ApplySort()
+    {
+        Comparison<LibraryItem> comparison;
+        if (_viewKind == LibraryViewKind.Playlist)
+        {
+            comparison = (a, b) => _viewOrder.GetValueOrDefault(a.Id, int.MaxValue).CompareTo(_viewOrder.GetValueOrDefault(b.Id, int.MaxValue));
+        }
+        else if (_viewKind == LibraryViewKind.Continue)
+        {
+            comparison = (a, b) => _settings.LastPlayed.GetValueOrDefault(b.Id).CompareTo(_settings.LastPlayed.GetValueOrDefault(a.Id));
+        }
+        else
+        {
+            var names = StringComparer.CurrentCultureIgnoreCase;
+            Comparison<LibraryItem> byMode = _settings.SortMode switch
+            {
+                "Added" => (a, b) => a.AddedUtc.CompareTo(b.AddedUtc),
+                "Size" => (a, b) => a.SizeBytes.CompareTo(b.SizeBytes),
+                "Type" => (a, b) =>
+                {
+                    int c = a.Kind.CompareTo(b.Kind);
+                    if (c == 0) c = string.CompareOrdinal(a.Source.Extension, b.Source.Extension);
+                    return c != 0 ? c : names.Compare(a.Title, b.Title);
+                },
+                _ => (a, b) => names.Compare(a.Title, b.Title),
+            };
+            comparison = _settings.SortDescending ? (a, b) => byMode(b, a) : byMode;
+        }
+
+        _view.CustomSort = new ItemComparer(comparison);
+        SortButton.Content = SortLabel();
+        SortButton.Visibility = _viewKind is LibraryViewKind.Playlist or LibraryViewKind.Continue
+            ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private string SortLabel()
+    {
+        string mode = _settings.SortMode switch { "Added" => "Date added", "Size" => "Size", "Type" => "Type", _ => "Name" };
+        return $"Sort: {mode} {(_settings.SortDescending ? "↓" : "↑")}";
+    }
+
     private void RefreshView()
     {
-        _view?.Refresh();
-        if (EmptyState is null) return;
+        _view.Refresh();
+        int count = _view.Count;
+        ViewSubtitle.Text = $"{count} item{(count == 1 ? "" : "s")}";
 
         bool vaultEmpty = _items.Count == 0;
-        bool nothingShown = _view is null || _view.IsEmpty;
-        EmptyState.Visibility = nothingShown ? Visibility.Visible : Visibility.Collapsed;
-        EmptyTitle.Text = vaultEmpty ? "Your vault is empty" : "Nothing matches";
-        EmptyHint.Text = vaultEmpty
-            ? "Import files or drop them anywhere on this window."
-            : "Try a different filter or search.";
+        EmptyState.Visibility = count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (count > 0) return;
+
+        (string glyph, string title, string hint) = vaultEmpty
+            ? ("", "Your vault is empty", "Import files or drop them anywhere on this window.")
+            : _kindFilter is not null || _search.Length > 0
+                ? ("", "Nothing matches", "Try a different filter or search.")
+                : _viewKind switch
+                {
+                    LibraryViewKind.Continue => ("", "Nothing in progress", "Videos and audio you stop partway through show up here."),
+                    LibraryViewKind.Collection => ("", "This collection is empty", "Right-click items in your library and choose Add to collection."),
+                    LibraryViewKind.Playlist => ("", "This playlist is empty", "Right-click items in your library and choose Add to playlist."),
+                    LibraryViewKind.Private => ("", "Private space is empty", "Select items in your library, right-click and choose Move to private space."),
+                    _ => ("", "Nothing here", ""),
+                };
+        EmptyGlyph.Text = glyph;
+        EmptyTitle.Text = title;
+        EmptyHint.Text = hint;
     }
 
     private void Filter_Checked(object sender, RoutedEventArgs e)
     {
         string tag = (sender as FrameworkElement)?.Tag as string ?? "";
         _kindFilter = Enum.TryParse<MediaKind>(tag, out var kind) ? kind : null;
-        RefreshView();
+        if (_view is not null) RefreshView(); // fires once during startup, before the view exists
     }
 
     private void Search_TextChanged(object sender, TextChangedEventArgs e)
@@ -100,7 +230,377 @@ public partial class MainWindow : Window
         RefreshView();
     }
 
-    // ---------- Import ----------
+    private void Sort_Click(object sender, RoutedEventArgs e)
+    {
+        var menu = new ContextMenu { PlacementTarget = SortButton, Placement = PlacementMode.Bottom };
+        foreach (var (label, mode) in new[] { ("Name", "Name"), ("Date added", "Added"), ("Size", "Size"), ("Type", "Type") })
+        {
+            var item = new MenuItem { Header = (_settings.SortMode == mode ? "✓   " : "      ") + label };
+            item.Click += (_, _) =>
+            {
+                _settings.SortMode = mode;
+                _settings.Save();
+                ApplySort();
+            };
+            menu.Items.Add(item);
+        }
+        menu.Items.Add(new Separator());
+        foreach (var (label, descending) in new[] { ("Ascending", false), ("Descending", true) })
+        {
+            var item = new MenuItem { Header = (_settings.SortDescending == descending ? "✓   " : "      ") + label };
+            item.Click += (_, _) =>
+            {
+                _settings.SortDescending = descending;
+                _settings.Save();
+                ApplySort();
+            };
+            menu.Items.Add(item);
+        }
+        menu.IsOpen = true;
+    }
+
+    private sealed class ItemComparer : IComparer
+    {
+        private readonly Comparison<LibraryItem> _comparison;
+        public ItemComparer(Comparison<LibraryItem> comparison) => _comparison = comparison;
+        public int Compare(object? x, object? y) =>
+            x is LibraryItem a && y is LibraryItem b ? _comparison(a, b) : 0;
+    }
+
+    // =====================================================================
+    // Sidebar and view header
+    // =====================================================================
+
+    private void RebuildSidebar()
+    {
+        SidebarPanel.Children.Clear();
+
+        AddSidebarHeader("LIBRARY", null);
+        AddNav("", "All items", LibraryViewKind.All, null, _items.Count(i => !_index.Hidden.Contains(i.Id)));
+        AddNav("", "Continue watching", LibraryViewKind.Continue, null,
+            _items.Count(i => _settings.Positions.ContainsKey(i.Id) && !_index.Hidden.Contains(i.Id)));
+
+        AddSidebarHeader("COLLECTIONS", NewCollection);
+        foreach (var collection in _index.Collections.OrderBy(c => c.Name, StringComparer.CurrentCultureIgnoreCase))
+            AddNav("", collection.Name, LibraryViewKind.Collection, collection.Name, VisibleCount(collection));
+        if (_index.Collections.Count == 0) AddSidebarNote("Group items with + or right-click → Add to collection.");
+
+        AddSidebarHeader("PLAYLISTS", NewPlaylist);
+        foreach (var playlist in _index.Playlists.OrderBy(p => p.Name, StringComparer.CurrentCultureIgnoreCase))
+            AddNav("", playlist.Name, LibraryViewKind.Playlist, playlist.Name, VisibleCount(playlist));
+        if (_index.Playlists.Count == 0) AddSidebarNote("Playlists play in your order, one after another.");
+
+        if (_unlocked)
+        {
+            AddSidebarHeader("PRIVATE", null);
+            AddNav("", "Private space", LibraryViewKind.Private, null, _index.Hidden.Count);
+            var lockButton = new Button { Content = "Lock private space", Style = (Style)FindResource("PillButton"), Margin = new Thickness(4, 6, 0, 0) };
+            lockButton.Click += (_, _) => LockPrivateSpace();
+            SidebarPanel.Children.Add(lockButton);
+        }
+    }
+
+    private int VisibleCount(ItemList list) => list.Items.Count(id => !_index.Hidden.Contains(id));
+
+    private void AddSidebarHeader(string text, Action? onAdd)
+    {
+        var header = new DockPanel { Margin = new Thickness(10, SidebarPanel.Children.Count == 0 ? 0 : 18, 4, 6), LastChildFill = true };
+        if (onAdd is not null)
+        {
+            var add = new Button
+            {
+                Content = "",
+                Style = (Style)FindResource("IconButton"),
+                FontSize = 11,
+                Height = 24,
+                MinWidth = 24,
+                Padding = new Thickness(0),
+                ToolTip = "New",
+            };
+            add.Click += (_, _) => onAdd();
+            DockPanel.SetDock(add, Dock.Right);
+            header.Children.Add(add);
+        }
+        var label = new TextBlock { Text = text, FontSize = 11, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
+        label.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush");
+        header.Children.Add(label);
+        SidebarPanel.Children.Add(header);
+    }
+
+    private void AddSidebarNote(string text)
+    {
+        var note = new TextBlock { Text = text, FontSize = 11, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(10, 0, 4, 0) };
+        note.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush");
+        SidebarPanel.Children.Add(note);
+    }
+
+    private void AddNav(string glyph, string text, LibraryViewKind kind, string? name, int count)
+    {
+        var grid = new Grid();
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(26) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var icon = new TextBlock { Text = glyph, FontFamily = (System.Windows.Media.FontFamily)FindResource("IconFont"), FontSize = 14, VerticalAlignment = VerticalAlignment.Center };
+        var label = new TextBlock { Text = text, FontSize = 13, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+        var number = new TextBlock { Text = count > 0 ? count.ToString() : "", FontSize = 11, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 0, 0) };
+        number.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush");
+        Grid.SetColumn(label, 1);
+        Grid.SetColumn(number, 2);
+        grid.Children.Add(icon);
+        grid.Children.Add(label);
+        grid.Children.Add(number);
+
+        var nav = new RadioButton
+        {
+            Style = (Style)FindResource("NavItem"),
+            GroupName = "SidebarNav",
+            Content = grid,
+            IsChecked = _viewKind == kind && string.Equals(_viewName, name, StringComparison.CurrentCultureIgnoreCase),
+        };
+        nav.Checked += (_, _) =>
+        {
+            if (_viewKind == kind && string.Equals(_viewName, name, StringComparison.CurrentCultureIgnoreCase)) return;
+            Dispatcher.InvokeAsync(() => SetView(kind, name)); // after the click finishes (sidebar gets rebuilt)
+        };
+
+        if (kind is LibraryViewKind.Collection or LibraryViewKind.Playlist && name is not null)
+        {
+            bool isPlaylist = kind == LibraryViewKind.Playlist;
+            var rename = new MenuItem { Header = "Rename…" };
+            rename.Click += (_, _) => RenameList(isPlaylist, name);
+            var delete = new MenuItem { Header = isPlaylist ? "Delete playlist…" : "Delete collection…" };
+            delete.Click += (_, _) => DeleteList(isPlaylist, name);
+            var menu = new ContextMenu();
+            menu.Items.Add(rename);
+            menu.Items.Add(delete);
+            nav.ContextMenu = menu;
+        }
+
+        SidebarPanel.Children.Add(nav);
+    }
+
+    private void RebuildViewHeader()
+    {
+        ViewActions.Children.Clear();
+        ViewTitle.Text = _viewKind switch
+        {
+            LibraryViewKind.Continue => "Continue watching",
+            LibraryViewKind.Collection or LibraryViewKind.Playlist => _viewName ?? "",
+            LibraryViewKind.Private => "Private space",
+            _ => "All items",
+        };
+
+        if (_viewKind is LibraryViewKind.Playlist or LibraryViewKind.Collection or LibraryViewKind.Continue or LibraryViewKind.Private)
+            AddViewAction("Play all", PlayAll);
+        if (_viewKind is LibraryViewKind.Playlist or LibraryViewKind.Collection && _viewName is { } name)
+        {
+            bool isPlaylist = _viewKind == LibraryViewKind.Playlist;
+            AddViewAction("Rename", () => RenameList(isPlaylist, name));
+            AddViewAction("Delete", () => DeleteList(isPlaylist, name));
+        }
+        if (_viewKind == LibraryViewKind.Private)
+            AddViewAction("Lock", LockPrivateSpace);
+    }
+
+    private void AddViewAction(string label, Action onClick)
+    {
+        var button = new Button { Content = label, Style = (Style)FindResource("PillButton"), Margin = new Thickness(8, 0, 0, 0) };
+        button.Click += (_, _) => onClick();
+        ViewActions.Children.Add(button);
+    }
+
+    private void PlayAll()
+    {
+        var first = _view.Cast<LibraryItem>().FirstOrDefault(i => i.Kind is MediaKind.Video or MediaKind.Audio);
+        if (first is null)
+        {
+            SetStatus("Nothing to play here.");
+            return;
+        }
+        Library.SelectedItem = first;
+        PlayItem(first);
+    }
+
+    // ---------- Collections and playlists ----------
+
+    private List<ItemList> ListsOf(bool playlists) => playlists ? _index.Playlists : _index.Collections;
+
+    private void NewCollection() => NewList(playlists: false);
+    private void NewPlaylist() => NewList(playlists: true);
+
+    private void NewList(bool playlists)
+    {
+        string what = playlists ? "playlist" : "collection";
+        var dialog = new InputDialog(this, $"New {what}", "Name", "", "Create");
+        if (dialog.ShowDialog() != true) return;
+
+        ItemList list = _index.Ensure(ListsOf(playlists), dialog.Value);
+        SaveIndex();
+        SetView(playlists ? LibraryViewKind.Playlist : LibraryViewKind.Collection, list.Name);
+    }
+
+    private void RenameList(bool playlists, string name)
+    {
+        var lists = ListsOf(playlists);
+        var list = lists.FirstOrDefault(l => l.Name == name);
+        if (list is null) return;
+
+        var dialog = new InputDialog(this, "Rename", "New name", list.Name, "Rename");
+        if (dialog.ShowDialog() != true || dialog.Value == list.Name) return;
+        if (lists.Any(l => l != list && l.Name.Equals(dialog.Value, StringComparison.CurrentCultureIgnoreCase)))
+        {
+            SetStatus($"There's already one called {dialog.Value}.");
+            return;
+        }
+
+        list.Name = dialog.Value;
+        SaveIndex();
+        if (_viewName == name) SetView(_viewKind, list.Name);
+        else RebuildSidebar();
+    }
+
+    private void DeleteList(bool playlists, string name)
+    {
+        string what = playlists ? "playlist" : "collection";
+        var answer = MessageBox.Show(this,
+            $"Delete the {what} \"{name}\"?\n\nOnly the {what} is removed. The items stay in your library.",
+            $"Delete {what}", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No);
+        if (answer != MessageBoxResult.Yes) return;
+
+        ListsOf(playlists).RemoveAll(l => l.Name == name);
+        SaveIndex();
+        if (_viewName == name) SetView(LibraryViewKind.All, null);
+        else RebuildSidebar();
+    }
+
+    private void AddSelectionToList(bool playlists)
+    {
+        var items = SelectedItems();
+        if (items.Count == 0) return;
+
+        string what = playlists ? "playlist" : "collection";
+        var dialog = new ChoiceDialog(this, $"Add to {what}",
+            $"Add {Describe(items)} to which {what}?",
+            ListsOf(playlists).Select(l => l.Name).OrderBy(n => n, StringComparer.CurrentCultureIgnoreCase),
+            $"Or create a new {what}:");
+        if (dialog.ShowDialog() != true || dialog.Choice is not { } name) return;
+
+        ItemList list = _index.Ensure(ListsOf(playlists), name);
+        int added = 0;
+        foreach (var item in items)
+        {
+            if (list.Items.Contains(item.Id)) continue;
+            list.Items.Add(item.Id);
+            added++;
+        }
+        SaveIndex();
+        RebuildSidebar();
+        SetStatus($"Added {added} item{(added == 1 ? "" : "s")} to {list.Name}.");
+    }
+
+    private void RemoveSelectionFromCurrentList()
+    {
+        if (_viewName is null) return;
+        var list = _viewKind == LibraryViewKind.Playlist ? _index.FindPlaylist(_viewName) : _index.FindCollection(_viewName);
+        if (list is null) return;
+
+        var ids = SelectedItems().Select(i => i.Id).ToHashSet();
+        list.Items.RemoveAll(ids.Contains);
+        SaveIndex();
+        SetView(_viewKind, _viewName);
+    }
+
+    private void MoveInPlaylist(int direction)
+    {
+        if (_viewKind != LibraryViewKind.Playlist || _viewName is null || Library.SelectedItem is not LibraryItem item) return;
+        var list = _index.FindPlaylist(_viewName);
+        if (list is null) return;
+
+        int from = list.Items.IndexOf(item.Id);
+        int to = from + direction;
+        if (from < 0 || to < 0 || to >= list.Items.Count) return;
+        (list.Items[from], list.Items[to]) = (list.Items[to], list.Items[from]);
+        SaveIndex();
+        SetView(LibraryViewKind.Playlist, _viewName);
+        Library.SelectedItem = item;
+        Library.ScrollIntoView(item);
+    }
+
+    private void SaveIndex()
+    {
+        try
+        {
+            _index.Save();
+        }
+        catch (Exception ex)
+        {
+            SetStatus("Couldn't save library changes: " + ex.Message);
+        }
+    }
+
+    // ---------- Private space ----------
+
+    private void TogglePrivateSpace()
+    {
+        if (_unlocked)
+        {
+            LockPrivateSpace();
+            return;
+        }
+
+        if (!_index.HasPin)
+        {
+            var setup = new PinDialog(this, createNew: true);
+            if (setup.ShowDialog() != true) return;
+            _index.SetPin(setup.Pin);
+            SaveIndex();
+        }
+        else
+        {
+            var dialog = new PinDialog(this, createNew: false);
+            if (dialog.ShowDialog() != true) return;
+            if (!_index.CheckPin(dialog.Pin))
+            {
+                SetStatus("Wrong PIN.");
+                return;
+            }
+        }
+
+        _unlocked = true;
+        SetView(LibraryViewKind.Private, null);
+        SetStatus("Private space unlocked. It locks again when you close Player Po or press Ctrl+Shift+H.");
+    }
+
+    private void LockPrivateSpace()
+    {
+        _unlocked = false;
+        if (_nowPlaying is not null && _index.Hidden.Contains(_nowPlaying.Id)) ClosePlayer();
+        if (ImageView.Visibility == Visibility.Visible && ImageView.Current is { } shown && _index.Hidden.Contains(shown.Id))
+            CloseImageViewer();
+        SetView(LibraryViewKind.All, null);
+        SetStatus("Private space locked.");
+    }
+
+    private void SetHidden(bool hidden)
+    {
+        var items = SelectedItems();
+        foreach (var item in items)
+        {
+            if (hidden) _index.Hidden.Add(item.Id);
+            else _index.Hidden.Remove(item.Id);
+        }
+        SaveIndex();
+        RebuildSidebar();
+        RefreshView();
+        SetStatus(hidden
+            ? $"Moved {Describe(items)} to the private space."
+            : $"Moved {Describe(items)} back to your library.");
+    }
+
+    // =====================================================================
+    // Import
+    // =====================================================================
 
     private async void Import_Click(object sender, RoutedEventArgs e)
     {
@@ -157,6 +657,13 @@ public partial class MainWindow : Window
         ImportProgress.Value = 0;
         ImportProgress.Visibility = Visibility.Visible;
 
+        // Importing while a collection/playlist (or the private space) is open puts the new items there too.
+        ItemList? targetList = _viewName is null ? null
+            : _viewKind == LibraryViewKind.Collection ? _index.FindCollection(_viewName)
+            : _viewKind == LibraryViewKind.Playlist ? _index.FindPlaylist(_viewName)
+            : null;
+        bool intoPrivate = _viewKind == LibraryViewKind.Private && _unlocked;
+
         int imported = 0, failed = 0;
         for (int i = 0; i < files.Count; i++)
         {
@@ -169,6 +676,10 @@ public partial class MainWindow : Window
             {
                 // Heavy work (thumbnail + scrambling) stays off the UI thread.
                 var item = await Task.Run(async () => new LibraryItem(await _vault.ImportAsync(path, progress)));
+                targetList?.Items.Add(item.Id);
+                if (targetList is not null) _viewSet.Add(item.Id);
+                if (targetList is not null) _viewOrder[item.Id] = targetList.Items.Count - 1;
+                if (intoPrivate) _index.Hidden.Add(item.Id);
                 _items.Add(item);
                 imported++;
                 RefreshView();
@@ -180,6 +691,9 @@ public partial class MainWindow : Window
             }
         }
 
+        if (targetList is not null || intoPrivate) SaveIndex();
+        RebuildSidebar();
+
         _importing = false;
         ImportButton.IsEnabled = true;
         ImportProgress.Visibility = Visibility.Collapsed;
@@ -190,12 +704,141 @@ public partial class MainWindow : Window
         SetStatus(summary + ". Originals were left untouched.");
     }
 
-    // ---------- Open / view ----------
+    // =====================================================================
+    // Opening items
+    // =====================================================================
 
     private void Library_MouseDoubleClick(object sender, MouseButtonEventArgs e)
     {
-        if (Library.SelectedItem is LibraryItem item) OpenItem(item);
+        if (e.OriginalSource is DependencyObject source
+            && ItemsControl.ContainerFromElement(Library, source) is ListBoxItem { Content: LibraryItem item })
+            OpenItem(item);
     }
+
+    private void OpenItem(LibraryItem item)
+    {
+        switch (item.Kind)
+        {
+            case MediaKind.Image when item.Source.Extension == ".gif":
+                PlayItem(item, loop: true); // animated
+                break;
+            case MediaKind.Image:
+                var images = _view.Cast<LibraryItem>().Where(i => i.Kind == MediaKind.Image).ToList();
+                ImageView.Open(images, item);
+                ImageView.IsFullscreen = _fullscreen;
+                SetStatus($"Viewing {item.Title}");
+                break;
+            case MediaKind.Video:
+            case MediaKind.Audio:
+                PlayItem(item);
+                break;
+            default:
+                _ = DocView.OpenAsync(item.Source);
+                SetStatus($"Opened {item.Title}");
+                break;
+        }
+    }
+
+    private void PlayItem(LibraryItem item, bool loop = false)
+    {
+        _nowPlaying = item;
+        _ = Player.OpenAsync(item.Source, loop);
+        Player.IsFullscreen = _fullscreen;
+        SetStatus($"Playing {item.Title}");
+    }
+
+    /// <summary>Next / previous video or audio in the order currently shown.</summary>
+    private void PlayAdjacent(int direction)
+    {
+        if (_nowPlaying?.Kind == MediaKind.Image)
+        {
+            // A GIF/WebP opened from the image viewer: step through images instead.
+            if (ImageView.Visibility == Visibility.Visible)
+            {
+                ClosePlayer();
+                ImageView.HandleKey(direction > 0 ? Key.Right : Key.Left);
+            }
+            return;
+        }
+
+        var playable = _view.Cast<LibraryItem>()
+            .Where(i => i.Kind is MediaKind.Video or MediaKind.Audio)
+            .ToList();
+        int index = _nowPlaying is null ? -1 : playable.IndexOf(_nowPlaying);
+        int target = index + direction;
+
+        if (target < 0 || target >= playable.Count)
+        {
+            Player.Osd(direction > 0 ? "End of list" : "Start of list");
+            return;
+        }
+
+        Library.SelectedItem = playable[target];
+        PlayItem(playable[target]);
+    }
+
+    private void ClosePlayer()
+    {
+        bool backToImages = ImageView.Visibility == Visibility.Visible;
+        if (!backToImages) SetFullscreen(false);
+        Player.IsFullscreen = false;
+        Player.Stop();
+        Player.Visibility = Visibility.Collapsed;
+        _nowPlaying = null;
+
+        foreach (var item in _items) item.UpdateProgress(_settings);
+        if (_viewKind == LibraryViewKind.Continue) ApplySort();
+        RefreshView();
+        RebuildSidebar();
+
+        if (backToImages) ImageView.Focus();
+        else Library.Focus();
+    }
+
+    private void CloseImageViewer()
+    {
+        SetFullscreen(false);
+        if (ImageView.Current is { } last) Library.SelectedItem = last;
+        ImageView.Close();
+        ImageView.Visibility = Visibility.Collapsed;
+        Library.Focus();
+    }
+
+    private void CloseDocument()
+    {
+        DocView.Close();
+        DocView.Visibility = Visibility.Collapsed;
+        Library.Focus();
+    }
+
+    private void SetFullscreen(bool on)
+    {
+        if (on != _fullscreen)
+        {
+            _fullscreen = on;
+            if (on)
+            {
+                _windowStateBeforeFullscreen = WindowState;
+                WindowStyle = WindowStyle.None;
+                ResizeMode = ResizeMode.NoResize;
+                if (WindowState == WindowState.Maximized) WindowState = WindowState.Normal; // re-maximize to cover the taskbar
+                WindowState = WindowState.Maximized;
+            }
+            else
+            {
+                WindowStyle = WindowStyle.SingleBorderWindow;
+                ResizeMode = ResizeMode.CanResize;
+                WindowState = _windowStateBeforeFullscreen;
+            }
+        }
+
+        Player.IsFullscreen = on && Player.Visibility == Visibility.Visible;
+        ImageView.IsFullscreen = on && ImageView.Visibility == Visibility.Visible;
+    }
+
+    // =====================================================================
+    // Keyboard and mouse
+    // =====================================================================
 
     private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
@@ -211,13 +854,17 @@ public partial class MainWindow : Window
             return; // other keys scroll the document
         }
 
-        if (Viewer.Visibility == Visibility.Visible)
+        if (ImageView.Visibility == Visibility.Visible)
         {
-            if (e.Key == Key.Escape)
-            {
-                CloseViewer();
-                e.Handled = true;
-            }
+            if (ImageView.HandleKey(e.Key)) e.Handled = true;
+            return;
+        }
+
+        // Ctrl+Shift+H: open / lock the private space. Nothing else in the UI hints at it.
+        if (e.Key == Key.H && Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift))
+        {
+            TogglePrivateSpace();
+            e.Handled = true;
             return;
         }
 
@@ -233,97 +880,10 @@ public partial class MainWindow : Window
                 e.Handled = true;
                 break;
             case Key.Delete:
-                DeleteItem(item);
+                DeleteItems(SelectedItems());
                 e.Handled = true;
                 break;
         }
-    }
-
-    private void OpenItem(LibraryItem item)
-    {
-        switch (item.Kind)
-        {
-            case MediaKind.Image:
-                _ = ShowImageAsync(item);
-                break;
-            case MediaKind.Video:
-            case MediaKind.Audio:
-                _nowPlaying = item;
-                _ = Player.OpenAsync(item.Source);
-                SetStatus($"Playing {item.Title}");
-                break;
-            default:
-                _ = DocView.OpenAsync(item.Source);
-                SetStatus($"Opened {item.Title}");
-                break;
-        }
-    }
-
-    private async Task ShowImageAsync(LibraryItem item)
-    {
-        try
-        {
-            SetStatus($"Opening {item.Title}…");
-            var image = await Task.Run(() =>
-            {
-                using Stream payload = item.Source.OpenPayload();
-                var bitmap = new BitmapImage();
-                bitmap.BeginInit();
-                bitmap.CacheOption = BitmapCacheOption.OnLoad; // decode fully into RAM, then release the file
-                bitmap.StreamSource = payload;
-                bitmap.EndInit();
-                bitmap.Freeze();
-                return bitmap;
-            });
-
-            ViewerImage.Source = image;
-            ViewerTitle.Text = item.Title;
-            Viewer.Visibility = Visibility.Visible;
-            SetStatus($"{item.Title}  ·  {image.PixelWidth}×{image.PixelHeight}");
-        }
-        catch (Exception ex)
-        {
-            SetStatus($"Couldn't open {item.Title}: {ex.Message}");
-        }
-    }
-
-    private void Viewer_MouseLeftButtonDown(object sender, MouseButtonEventArgs e) => CloseViewer();
-
-    private void CloseViewer()
-    {
-        Viewer.Visibility = Visibility.Collapsed;
-        ViewerImage.Source = null;
-        Library.Focus();
-    }
-
-    // ---------- Player ----------
-
-    private void ClosePlayer()
-    {
-        SetFullscreen(false);
-        Player.Stop();
-        Player.Visibility = Visibility.Collapsed;
-        _nowPlaying = null;
-        Library.Focus();
-    }
-
-    /// <summary>Next / previous video or audio in the library, in the order currently shown.</summary>
-    private void PlayAdjacent(int direction)
-    {
-        var playable = _view.Cast<LibraryItem>()
-            .Where(i => i.Kind is MediaKind.Video or MediaKind.Audio)
-            .ToList();
-        int index = _nowPlaying is null ? -1 : playable.IndexOf(_nowPlaying);
-        int target = index + direction;
-
-        if (target < 0 || target >= playable.Count)
-        {
-            Player.Osd(direction > 0 ? "End of list" : "Start of list");
-            return;
-        }
-
-        Library.SelectedItem = playable[target];
-        OpenItem(playable[target]);
     }
 
     private void Window_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
@@ -333,58 +893,84 @@ public partial class MainWindow : Window
         e.Handled = true;
     }
 
-    private void SetFullscreen(bool on)
-    {
-        if (on == _fullscreen) return;
-        _fullscreen = on;
+    // =====================================================================
+    // Right-click menu on cards
+    // =====================================================================
 
-        if (on)
-        {
-            _windowStateBeforeFullscreen = WindowState;
-            WindowStyle = WindowStyle.None;
-            ResizeMode = ResizeMode.NoResize;
-            if (WindowState == WindowState.Maximized) WindowState = WindowState.Normal; // re-maximize to cover the taskbar
-            WindowState = WindowState.Maximized;
-        }
-        else
-        {
-            WindowStyle = WindowStyle.SingleBorderWindow;
-            ResizeMode = ResizeMode.CanResize;
-            WindowState = _windowStateBeforeFullscreen;
-        }
+    private List<LibraryItem> SelectedItems() => Library.SelectedItems.Cast<LibraryItem>().ToList();
 
-        Player.IsFullscreen = on;
-    }
-
-    // ---------- Item actions (right-click menu) ----------
-
-    private LibraryItem? Selected => Library.SelectedItem as LibraryItem;
+    private static string Describe(List<LibraryItem> items) =>
+        items.Count == 1 ? $"\"{items[0].Title}\"" : $"{items.Count} items";
 
     private void Library_ContextMenuOpening(object sender, ContextMenuEventArgs e)
     {
         // Only show the menu when the right-click was on a card.
         if (e.OriginalSource is not DependencyObject source
             || ItemsControl.ContainerFromElement(Library, source) is not ListBoxItem container
-            || container.Content is not LibraryItem item)
+            || container.Content is not LibraryItem)
         {
             e.Handled = true;
             return;
         }
 
-        container.IsSelected = true;
-        MenuRename.IsEnabled = !_importing;
-        MenuExport.IsEnabled = !_importing;
-        MenuDelete.IsEnabled = !_importing;
-        MenuThumbnail.IsEnabled = !_importing && CanHaveThumbnail(item);
+        // Right-clicking outside the current selection selects just that card.
+        if (!container.IsSelected)
+        {
+            Library.SelectedItems.Clear();
+            container.IsSelected = true;
+        }
+
+        var selected = SelectedItems();
+        bool single = selected.Count == 1;
+        bool idle = !_importing;
+        bool inPlaylist = _viewKind == LibraryViewKind.Playlist;
+
+        MenuRename.IsEnabled = idle && single;
+        MenuExport.IsEnabled = idle;
+        MenuExport.Header = single ? "Export original…" : $"Export {selected.Count} originals to a folder…";
+        MenuDelete.IsEnabled = idle;
+        MenuDelete.Header = single ? "Delete from vault…" : $"Delete {selected.Count} items from vault…";
+        MenuThumbnail.IsEnabled = idle && selected.Any(CanHaveThumbnail);
+
+        MenuRemoveCollection.Visibility = Show(_viewKind == LibraryViewKind.Collection);
+        MenuRemovePlaylist.Visibility = Show(inPlaylist);
+        MenuMoveUp.Visibility = Show(inPlaylist && single);
+        MenuMoveDown.Visibility = Show(inPlaylist && single);
+        MenuForget.Visibility = Show(_viewKind == LibraryViewKind.Continue);
+        MenuHide.Visibility = Show(_unlocked && _viewKind != LibraryViewKind.Private);
+        MenuUnhide.Visibility = Show(_viewKind == LibraryViewKind.Private);
     }
+
+    private static Visibility Show(bool visible) => visible ? Visibility.Visible : Visibility.Collapsed;
 
     private void MenuOpen_Click(object sender, RoutedEventArgs e)
     {
-        if (Selected is { } item) OpenItem(item);
+        if (Library.SelectedItem is LibraryItem item) OpenItem(item);
     }
 
-    private async void MenuRename_Click(object sender, RoutedEventArgs e) => await RenameAsync(Selected);
-    private void MenuDelete_Click(object sender, RoutedEventArgs e) => DeleteItem(Selected);
+    private async void MenuRename_Click(object sender, RoutedEventArgs e) => await RenameAsync(Library.SelectedItem as LibraryItem);
+    private void MenuDelete_Click(object sender, RoutedEventArgs e) => DeleteItems(SelectedItems());
+    private void MenuAddCollection_Click(object sender, RoutedEventArgs e) => AddSelectionToList(playlists: false);
+    private void MenuAddPlaylist_Click(object sender, RoutedEventArgs e) => AddSelectionToList(playlists: true);
+    private void MenuRemoveCollection_Click(object sender, RoutedEventArgs e) => RemoveSelectionFromCurrentList();
+    private void MenuRemovePlaylist_Click(object sender, RoutedEventArgs e) => RemoveSelectionFromCurrentList();
+    private void MenuMoveUp_Click(object sender, RoutedEventArgs e) => MoveInPlaylist(-1);
+    private void MenuMoveDown_Click(object sender, RoutedEventArgs e) => MoveInPlaylist(1);
+    private void MenuHide_Click(object sender, RoutedEventArgs e) => SetHidden(true);
+    private void MenuUnhide_Click(object sender, RoutedEventArgs e) => SetHidden(false);
+
+    private void MenuForget_Click(object sender, RoutedEventArgs e)
+    {
+        foreach (var item in SelectedItems())
+        {
+            _settings.Positions.Remove(item.Id);
+            _settings.Durations.Remove(item.Id);
+            item.UpdateProgress(_settings);
+        }
+        _settings.Save();
+        RefreshView();
+        RebuildSidebar();
+    }
 
     private async Task RenameAsync(LibraryItem? item)
     {
@@ -404,7 +990,9 @@ public partial class MainWindow : Window
 
     private async void MenuExport_Click(object sender, RoutedEventArgs e)
     {
-        if (Selected is { } item) await ExportFileAsync(item.Source);
+        var items = SelectedItems();
+        if (items.Count == 1) await ExportFileAsync(items[0].Source);
+        else if (items.Count > 1) await ExportManyAsync(items);
     }
 
     /// <summary>Asks where to save, then writes the original, un-scrambled file there.</summary>
@@ -412,13 +1000,11 @@ public partial class MainWindow : Window
     {
         if (_importing) return;
 
-        string name = file.OriginalName;
-        string extension = Path.GetExtension(name);
-        string safeName = string.Concat(name.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c));
+        string extension = Path.GetExtension(file.OriginalName);
         var dialog = new SaveFileDialog
         {
             Title = "Export original file",
-            FileName = safeName,
+            FileName = SafeFileName(file.OriginalName),
             Filter = extension.Length > 0 ? $"{extension.TrimStart('.').ToUpperInvariant()} file|*{extension}|All files|*.*" : "All files|*.*",
         };
         if (dialog.ShowDialog(this) != true) return;
@@ -434,71 +1020,128 @@ public partial class MainWindow : Window
         });
     }
 
-    private async void MenuThumbnail_Click(object sender, RoutedEventArgs e)
+    private async Task ExportManyAsync(List<LibraryItem> items)
     {
-        if (Selected is not { } item || !CanHaveThumbnail(item)) return;
+        if (_importing) return;
 
-        await RunBusyAsync($"Making a thumbnail for {item.Title}…", async () =>
+        var dialog = new OpenFolderDialog { Title = $"Export {items.Count} originals to…" };
+        if (dialog.ShowDialog(this) != true) return;
+        string folder = dialog.FolderName;
+
+        await RunBusyAsync($"Exporting {items.Count} files…", async () =>
         {
-            var file = await Task.Run(() => _vault.RegenerateThumbnailAsync(item.Source));
-            if (file is null)
+            ImportProgress.Value = 0;
+            ImportProgress.Visibility = Visibility.Visible;
+            for (int i = 0; i < items.Count; i++)
             {
-                SetStatus("Couldn't make a thumbnail for this file (no picture in it, or libmpv-2.dll missing).");
-                return;
+                var file = items[i].Source;
+                SetStatus($"Exporting {i + 1} of {items.Count}: {file.Title}");
+                string destination = UniquePath(folder, SafeFileName(file.OriginalName));
+                int done = i;
+                var progress = new Progress<double>(v => ImportProgress.Value = (done + v) / items.Count * 100);
+                await Task.Run(() => _vault.ExportAsync(file, destination, progress));
             }
-            ReplaceItem(item, await Task.Run(() => new LibraryItem(file)));
-            SetStatus("Thumbnail updated.");
+            SetStatus($"Exported {items.Count} files to {folder}");
         });
     }
 
-    private void DeleteItem(LibraryItem? item)
+    private static string SafeFileName(string name) =>
+        string.Concat(name.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c));
+
+    private static string UniquePath(string folder, string fileName)
     {
-        if (item is null || _importing) return;
+        string path = Path.Combine(folder, fileName);
+        string stem = Path.GetFileNameWithoutExtension(fileName), extension = Path.GetExtension(fileName);
+        for (int n = 2; File.Exists(path); n++) path = Path.Combine(folder, $"{stem} ({n}){extension}");
+        return path;
+    }
+
+    private async void MenuThumbnail_Click(object sender, RoutedEventArgs e)
+    {
+        var items = SelectedItems().Where(CanHaveThumbnail).ToList();
+        if (items.Count == 0) return;
+        await MakeThumbnailsAsync(items);
+    }
+
+    private void DeleteItems(List<LibraryItem> items)
+    {
+        if (items.Count == 0 || _importing) return;
 
         var answer = MessageBox.Show(this,
-            $"Delete \"{item.Title}\" from the vault?\n\nThe vault copy is removed for good. Your original file, if you still have it, isn't touched.",
+            $"Delete {Describe(items)} from the vault?\n\nThe vault copy is removed for good. Your original files, if you still have them, aren't touched.",
             "Delete from vault", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No);
         if (answer != MessageBoxResult.Yes) return;
 
-        try
+        int deleted = 0;
+        foreach (var item in items)
         {
-            _vault.Delete(item.Source);
-            _settings.Positions.Remove(Path.GetFileNameWithoutExtension(item.Source.FilePath));
-            _items.Remove(item);
-            RefreshView();
-            SetStatus($"Deleted {item.Title}.");
+            try
+            {
+                _vault.Delete(item.Source);
+                _index.Forget(item.Id);
+                _settings.Positions.Remove(item.Id);
+                _settings.Durations.Remove(item.Id);
+                _settings.LastPlayed.Remove(item.Id);
+                _items.Remove(item);
+                deleted++;
+            }
+            catch (Exception ex)
+            {
+                SetStatus($"Couldn't delete {item.Title}: {ex.Message}");
+            }
         }
-        catch (Exception ex)
-        {
-            SetStatus($"Couldn't delete {item.Title}: {ex.Message}");
-        }
+
+        SaveIndex();
+        _settings.Save();
+        RefreshView();
+        RebuildSidebar();
+        if (deleted == items.Count) SetStatus($"Deleted {Describe(items)}.");
     }
+
+    // =====================================================================
+    // "More" menu
+    // =====================================================================
 
     private void More_Click(object sender, RoutedEventArgs e)
     {
         if (MoreButton.ContextMenu is not { } menu) return;
         menu.PlacementTarget = MoreButton;
-        menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
+        menu.Placement = PlacementMode.Bottom;
         menu.IsOpen = true;
+    }
+
+    private void Themes_Click(object sender, RoutedEventArgs e)
+    {
+        var dialog = new ThemesDialog(this, _settings.Theme, name =>
+        {
+            _settings.Theme = name;
+            _settings.Save();
+        });
+        dialog.ShowDialog();
     }
 
     private async void GenerateThumbnails_Click(object sender, RoutedEventArgs e)
     {
-        var missing = _items.Where(i => i.Thumbnail is null && CanHaveThumbnail(i)).ToList();
+        var missing = _items.Where(i => i.Thumbnail is null && CanHaveThumbnail(i)
+                                        && (_unlocked || !_index.Hidden.Contains(i.Id))).ToList();
         if (missing.Count == 0)
         {
             SetStatus("Every item already has a thumbnail.");
             return;
         }
+        await MakeThumbnailsAsync(missing);
+    }
 
+    private async Task MakeThumbnailsAsync(List<LibraryItem> items)
+    {
         await RunBusyAsync("Making thumbnails…", async () =>
         {
             ImportProgress.Value = 0;
             ImportProgress.Visibility = Visibility.Visible;
             int done = 0, made = 0;
-            foreach (var item in missing)
+            foreach (var item in items)
             {
-                SetStatus($"Making thumbnails {done + 1} of {missing.Count}: {item.Title}");
+                SetStatus($"Making thumbnails {done + 1} of {items.Count}: {item.Title}");
                 var file = await Task.Run(() => _vault.RegenerateThumbnailAsync(item.Source));
                 if (file is not null)
                 {
@@ -506,11 +1149,11 @@ public partial class MainWindow : Window
                     made++;
                 }
                 done++;
-                ImportProgress.Value = done * 100.0 / missing.Count;
+                ImportProgress.Value = done * 100.0 / items.Count;
             }
 
-            string summary = $"Made {made} of {missing.Count} thumbnails.";
-            if (made < missing.Count) summary += " The rest have no picture (for example audio without cover art).";
+            string summary = $"Made {made} of {items.Count} thumbnail{(items.Count == 1 ? "" : "s")}.";
+            if (made < items.Count) summary += " The rest have no picture (for example audio without cover art).";
             SetStatus(summary);
         });
     }
@@ -527,20 +1170,18 @@ public partial class MainWindow : Window
         }
     }
 
+    // =====================================================================
+    // Helpers
+    // =====================================================================
+
     private static bool CanHaveThumbnail(LibraryItem item) =>
         item.Kind != MediaKind.Document || item.Source.IsPdf;
-
-    private void CloseDocument()
-    {
-        DocView.Close();
-        DocView.Visibility = Visibility.Collapsed;
-        Library.Focus();
-    }
 
     private void ReplaceItem(LibraryItem oldItem, LibraryItem newItem)
     {
         int index = _items.IndexOf(oldItem);
         if (index < 0) return;
+        newItem.UpdateProgress(_settings);
         _items[index] = newItem;
         if (ReferenceEquals(_nowPlaying, oldItem)) _nowPlaying = newItem;
         Library.SelectedItem = newItem;

@@ -107,7 +107,8 @@ public partial class PlayerView : UserControl
     // Lifecycle
     // =====================================================================
 
-    public async Task OpenAsync(ProtienpoFile file)
+    /// <param name="loop">Loop forever (used for GIFs and images shown through mpv).</param>
+    public async Task OpenAsync(ProtienpoFile file, bool loop = false)
     {
         if (_current is not null) SavePosition();
         _current = file;
@@ -124,6 +125,7 @@ public partial class PlayerView : UserControl
             resume = saved;
 
         _player!.SetProperty("start", resume > 0 ? MpvPlayer.Num(resume) : "none");
+        _player.SetProperty("loop-file", loop ? "inf" : "no");
         _player.Load(ProtienpoProtocol.UrlFor(file));
         _player.SetPause(false);
         _wasEof = false;
@@ -213,9 +215,16 @@ public partial class PlayerView : UserControl
         string key = KeyOf(_current);
         double position = _player.TimePos, duration = _player.Duration;
         if (Settings.RememberPosition && duration > 60 && position > 15 && position < duration - 15)
+        {
             Settings.Positions[key] = Math.Round(position, 1);
+            Settings.Durations[key] = Math.Round(duration, 1);
+        }
         else
+        {
             Settings.Positions.Remove(key);
+            Settings.Durations.Remove(key);
+        }
+        if (position > 5) Settings.LastPlayed[key] = DateTime.UtcNow.Ticks;
 
         Settings.Volume = _player.Volume;
     }
@@ -815,7 +824,7 @@ public partial class PlayerView : UserControl
         {
             _overlay.Root.Children.Remove(Controls);
             Controls.VerticalAlignment = VerticalAlignment.Stretch;
-            Controls.Background = (Brush)FindResource("SurfaceBrush");
+            Controls.SetResourceReference(Border.BackgroundProperty, "SurfaceBrush");
             Controls.BorderThickness = new Thickness(0, 1, 0, 0);
             Controls.Visibility = Visibility.Visible;
             _overlay.Cursor = null;

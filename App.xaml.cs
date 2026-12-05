@@ -8,6 +8,7 @@ public partial class App : Application
     protected override void OnStartup(StartupEventArgs e)
     {
         DispatcherUnhandledException += OnUnhandledException;
+        UI.ThemeManager.Apply(UI.ThemeManager.Find(Core.AppSettings.Load().Theme));
         base.OnStartup(e);
     }
 

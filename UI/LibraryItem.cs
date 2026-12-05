@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using PlayerPo.Core;
@@ -5,18 +6,29 @@ using PlayerPo.Core;
 namespace PlayerPo.UI;
 
 /// <summary>One card in the library grid. The thumbnail is decoded straight from the in-memory bytes.</summary>
-public sealed class LibraryItem
+public sealed class LibraryItem : INotifyPropertyChanged
 {
+    public const double CardWidth = 248;
+
+    private double _progress;
+
     public LibraryItem(ProtienpoFile source)
     {
         Source = source;
+        Id = LibraryIndex.IdOf(source);
         Thumbnail = CreateImage(source.Thumbnail);
+        try { AddedUtc = File.GetCreationTimeUtc(source.FilePath); }
+        catch { AddedUtc = DateTime.MinValue; }
     }
 
     public ProtienpoFile Source { get; }
+    /// <summary>Vault id: the random file name without extension.</summary>
+    public string Id { get; }
     public string Title => Source.Title;
     public MediaKind Kind => Source.Kind;
     public ImageSource? Thumbnail { get; }
+    public DateTime AddedUtc { get; }
+    public long SizeBytes => Source.PayloadLength;
 
     public string KindLabel => Kind switch
     {
@@ -36,6 +48,34 @@ public sealed class LibraryItem
     };
 
     public string SizeLabel => FormatSize(Source.PayloadLength);
+
+    /// <summary>0..1 of how far this was watched, 0 when not started or finished.</summary>
+    public double Progress
+    {
+        get => _progress;
+        private set
+        {
+            if (Math.Abs(_progress - value) < 0.001) return;
+            _progress = value;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Progress)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(HasProgress)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ProgressWidth)));
+        }
+    }
+
+    public bool HasProgress => _progress > 0;
+    public double ProgressWidth => Math.Round(CardWidth * _progress);
+
+    public void UpdateProgress(AppSettings settings)
+    {
+        if (settings.Positions.TryGetValue(Id, out double position)
+            && settings.Durations.TryGetValue(Id, out double duration) && duration > 0)
+            Progress = Math.Clamp(position / duration, 0.02, 1);
+        else
+            Progress = 0;
+    }
+
+    public event PropertyChangedEventHandler? PropertyChanged;
 
     public static string FormatSize(long bytes)
     {

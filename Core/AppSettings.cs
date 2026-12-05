@@ -23,6 +23,15 @@ public sealed class AppSettings
     public double Preamp { get; set; }
     public double[] Equalizer { get; set; } = new double[10];
     public Dictionary<string, double> Positions { get; set; } = new();
+    /// <summary>Length of partly watched items (for progress bars), by vault id.</summary>
+    public Dictionary<string, double> Durations { get; set; } = new();
+    /// <summary>When an item was last played (UTC ticks), by vault id. Drives "Continue watching".</summary>
+    public Dictionary<string, long> LastPlayed { get; set; } = new();
+
+    // Look and library
+    public string Theme { get; set; } = "Midnight";
+    public string SortMode { get; set; } = "Name";
+    public bool SortDescending { get; set; }
 
     public static AppSettings Load()
     {
@@ -33,6 +42,8 @@ public sealed class AppSettings
                 var settings = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(FilePath)) ?? new AppSettings();
                 if (settings.Equalizer is not { Length: 10 }) settings.Equalizer = new double[10];
                 settings.Positions ??= new();
+                settings.Durations ??= new();
+                settings.LastPlayed ??= new();
                 return settings;
             }
         }
