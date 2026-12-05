@@ -1,23 +1,48 @@
 using System.Windows.Media.Imaging;
+using PlayerPo.Core.Mpv;
 
 namespace PlayerPo.Core;
 
 /// <summary>
-/// Makes a small JPEG thumbnail in memory during import.
-/// Phase 1: images only, via WPF's built-in decoders (JPEG, PNG, GIF, BMP, TIFF, ICO).
-/// Phase 2 moves video/audio (and any format WPF can't decode) to libmpv screenshots.
+/// Makes a small JPEG thumbnail in memory.
+/// Images: WPF's built-in decoders first (fast), libmpv as fallback (WebP, HEIC, ...).
+/// Videos and audio (album art): a frame grabbed with libmpv.
 /// </summary>
 public static class Thumbnailer
 {
     public const int Width = 480;
 
-    public static byte[]? TryCreate(string sourcePath, MediaKind kind)
+    /// <param name="source">A normal file path or a protienpo:// url.</param>
+    /// <param name="plainFilePath">The same file as a normal path if available (lets WPF decode images directly).</param>
+    public static byte[]? TryCreate(string source, MediaKind kind, string? plainFilePath = null)
     {
-        if (kind != MediaKind.Image) return null;
+        switch (kind)
+        {
+            case MediaKind.Image:
+                return (plainFilePath is not null ? TryWpf(() => File.OpenRead(plainFilePath)) : null)
+                       ?? MpvThumbnailer.TryCapture(source, seekIntoVideo: false, Width);
+            case MediaKind.Video:
+                return MpvThumbnailer.TryCapture(source, seekIntoVideo: true, Width);
+            case MediaKind.Audio:
+                return MpvThumbnailer.TryCapture(source, seekIntoVideo: false, Width, timeoutMs: 4000);
+            default:
+                return null;
+        }
+    }
 
+    /// <summary>Thumbnail for a file already in the vault, decoded in RAM.</summary>
+    public static byte[]? TryCreate(ProtienpoFile file)
+    {
+        if (file.Kind == MediaKind.Image && TryWpf(file.OpenPayload) is { } fromWpf)
+            return fromWpf;
+        return TryCreate(ProtienpoProtocol.UrlFor(file), file.Kind);
+    }
+
+    private static byte[]? TryWpf(Func<Stream> open)
+    {
         try
         {
-            using var input = File.OpenRead(sourcePath);
+            using Stream input = open();
             var bitmap = new BitmapImage();
             bitmap.BeginInit();
             bitmap.CacheOption = BitmapCacheOption.OnLoad;
@@ -35,7 +60,7 @@ public static class Thumbnailer
         }
         catch
         {
-            return null; // No thumbnail is fine; the grid shows a type icon instead.
+            return null;
         }
     }
 }

@@ -31,6 +31,15 @@
 
                 <Button x:Name="ImportButton" DockPanel.Dock="Right" Style="{StaticResource AccentButton}"
                         Content="Import files" Click="Import_Click" VerticalAlignment="Center"/>
+                <Button x:Name="MoreButton" DockPanel.Dock="Right" Style="{StaticResource IconButton}" Content="&#xE712;"
+                        Margin="0,0,8,0" VerticalAlignment="Center" ToolTip="More" Click="More_Click">
+                    <Button.ContextMenu>
+                        <ContextMenu>
+                            <MenuItem Header="Generate missing thumbnails" Click="GenerateThumbnails_Click"/>
+                            <MenuItem Header="Open vault folder" Click="OpenVaultFolder_Click"/>
+                        </ContextMenu>
+                    </Button.ContextMenu>
+                </Button>
                 <TextBox x:Name="SearchBox" DockPanel.Dock="Right" Style="{StaticResource SearchBox}"
                          Margin="0,0,12,0" VerticalAlignment="Center" TextChanged="Search_TextChanged"/>
             </DockPanel>
@@ -38,7 +47,20 @@
 
         <!-- Library -->
         <Grid Grid.Row="1">
-            <ListBox x:Name="Library" Style="{StaticResource LibraryList}" MouseDoubleClick="Library_MouseDoubleClick"/>
+            <ListBox x:Name="Library" Style="{StaticResource LibraryList}" MouseDoubleClick="Library_MouseDoubleClick"
+                     ContextMenuOpening="Library_ContextMenuOpening">
+                <ListBox.ContextMenu>
+                    <ContextMenu>
+                        <MenuItem Header="Open" InputGestureText="Enter" Click="MenuOpen_Click"/>
+                        <Separator/>
+                        <MenuItem x:Name="MenuRename" Header="Rename…" InputGestureText="F2" Click="MenuRename_Click"/>
+                        <MenuItem x:Name="MenuExport" Header="Export original…" Click="MenuExport_Click"/>
+                        <MenuItem x:Name="MenuThumbnail" Header="Regenerate thumbnail" Click="MenuThumbnail_Click"/>
+                        <Separator/>
+                        <MenuItem x:Name="MenuDelete" Header="Delete from vault…" InputGestureText="Del" Click="MenuDelete_Click"/>
+                    </ContextMenu>
+                </ListBox.ContextMenu>
+            </ListBox>
 
             <StackPanel x:Name="EmptyState" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed">
                 <TextBlock Text="&#xE72E;" FontFamily="{StaticResource IconFont}" FontSize="44"

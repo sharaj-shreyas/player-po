@@ -5,3 +5,4 @@ obj/
 Vault/
 # libmpv is ~100 MB, over GitHub's file limit
 native/*.dll
+publish/

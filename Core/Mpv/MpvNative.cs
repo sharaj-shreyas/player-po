@@ -67,6 +67,20 @@ internal static class MpvNative
     public static extern int mpv_stream_cb_add_ro(IntPtr ctx,
         [MarshalAs(UnmanagedType.LPUTF8Str)] string protocol, IntPtr userData, IntPtr openFn);
 
+    // ---- Render API (software rendering, used for thumbnails) ----
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    public static extern unsafe int mpv_render_context_create(out IntPtr res, IntPtr mpv, MpvRenderParam* parameters);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    public static extern unsafe int mpv_render_context_render(IntPtr ctx, MpvRenderParam* parameters);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    public static extern ulong mpv_render_context_update(IntPtr ctx);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    public static extern void mpv_render_context_free(IntPtr ctx);
+
     public static string ErrorString(int code) =>
         Marshal.PtrToStringUTF8(mpv_error_string(code)) ?? $"error {code}";
 }
@@ -135,4 +149,27 @@ internal struct MpvStreamCbInfo
     public IntPtr SeekFn;
     public IntPtr SizeFn;
     public IntPtr CloseFn;
+}
+
+internal enum MpvRenderParamType
+{
+    Invalid = 0,
+    ApiType = 1,
+    SwSize = 17,
+    SwFormat = 18,
+    SwStride = 19,
+    SwPointer = 20,
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal struct MpvRenderParam
+{
+    public MpvRenderParamType Type;
+    public IntPtr Data;
+
+    public MpvRenderParam(MpvRenderParamType type, IntPtr data)
+    {
+        Type = type;
+        Data = data;
+    }
 }

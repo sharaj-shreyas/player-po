@@ -10,14 +10,14 @@ Needs the .NET 8 SDK on your dev machine only (users need nothing installed).
 dotnet run
 ```
 
-Portable single-file build:
+Portable build (needs `native\libmpv-2.dll`):
 
 ```
-dotnet publish -c Release
+powershell -ExecutionPolicy Bypass -File publish.ps1
 ```
 
-Output: `bin\Release\net8.0-windows\win-x64\publish\PlayerPo.exe`
-Copy that one file anywhere. It creates a `Vault` folder next to itself.
+Output: `publish\PlayerPo-portable.zip` containing `PlayerPo.exe` (self-contained .NET 8, no install needed)
+and `libmpv-2.dll`. Unzip anywhere and run. It creates a `Vault` folder and `PlayerPo.settings.json` next to itself.
 
 ## libmpv
 
@@ -39,11 +39,14 @@ Core/
   Mpv/MpvNative.cs           libmpv P/Invoke declarations
   Mpv/MpvPlayer.cs           one mpv instance: options, commands, event thread, state
   Mpv/ProtienpoProtocol.cs   protienpo:// stream callbacks (read/seek/size/close in RAM)
+  Mpv/MpvThumbnailer.cs      hidden mpv, software render API, one frame to JPEG in memory
+  AppSettings.cs             PlayerPo.settings.json (volume, EQ, resume points by vault id)
 UI/
   LibraryItem.cs             grid card model, thumbnail decoded from bytes
   VideoHost.cs               Win32 child window mpv renders into
   PlayerView.xaml(.cs)       player screen: control bar, settings panel, shortcuts
   VideoOverlay.cs            transparent window over the video: clicks, floating fullscreen controls
+  InputDialog.cs             small dark text dialog (rename)
 Themes/Dark.xaml             dark theme, chips, cards, slim scrollbars
 MainWindow.xaml(.cs)         library grid, filters, search, import, drag and drop, image viewer
 ```

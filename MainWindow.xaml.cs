@@ -213,10 +213,21 @@ public partial class MainWindow : Window
             return;
         }
 
-        if (e.Key == Key.Enter && Library.IsKeyboardFocusWithin && Library.SelectedItem is LibraryItem item)
+        if (!Library.IsKeyboardFocusWithin || Library.SelectedItem is not LibraryItem item) return;
+        switch (e.Key)
         {
-            OpenItem(item);
-            e.Handled = true;
+            case Key.Enter:
+                OpenItem(item);
+                e.Handled = true;
+                break;
+            case Key.F2:
+                _ = RenameAsync(item);
+                e.Handled = true;
+                break;
+            case Key.Delete:
+                DeleteItem(item);
+                e.Handled = true;
+                break;
         }
     }
 
@@ -334,6 +345,204 @@ public partial class MainWindow : Window
         }
 
         Player.IsFullscreen = on;
+    }
+
+    // ---------- Item actions (right-click menu) ----------
+
+    private LibraryItem? Selected => Library.SelectedItem as LibraryItem;
+
+    private void Library_ContextMenuOpening(object sender, ContextMenuEventArgs e)
+    {
+        // Only show the menu when the right-click was on a card.
+        if (e.OriginalSource is not DependencyObject source
+            || ItemsControl.ContainerFromElement(Library, source) is not ListBoxItem container
+            || container.Content is not LibraryItem item)
+        {
+            e.Handled = true;
+            return;
+        }
+
+        container.IsSelected = true;
+        MenuRename.IsEnabled = !_importing;
+        MenuExport.IsEnabled = !_importing;
+        MenuDelete.IsEnabled = !_importing;
+        MenuThumbnail.IsEnabled = !_importing && item.Kind != MediaKind.Document;
+    }
+
+    private void MenuOpen_Click(object sender, RoutedEventArgs e)
+    {
+        if (Selected is { } item) OpenItem(item);
+    }
+
+    private async void MenuRename_Click(object sender, RoutedEventArgs e) => await RenameAsync(Selected);
+    private void MenuDelete_Click(object sender, RoutedEventArgs e) => DeleteItem(Selected);
+
+    private async Task RenameAsync(LibraryItem? item)
+    {
+        if (item is null || _importing) return;
+
+        var dialog = new InputDialog(this, "Rename", "New name", item.Title, "Rename");
+        if (dialog.ShowDialog() != true || dialog.Value == item.Title) return;
+        string newTitle = dialog.Value;
+
+        await RunBusyAsync("Renaming…", async () =>
+        {
+            var file = await Task.Run(() => _vault.RenameAsync(item.Source, newTitle));
+            ReplaceItem(item, await Task.Run(() => new LibraryItem(file)));
+            SetStatus($"Renamed to {newTitle}.");
+        });
+    }
+
+    private async void MenuExport_Click(object sender, RoutedEventArgs e)
+    {
+        if (Selected is not { } item || _importing) return;
+
+        string name = item.Source.OriginalName;
+        string extension = Path.GetExtension(name);
+        string safeName = string.Concat(name.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c));
+        var dialog = new SaveFileDialog
+        {
+            Title = "Export original file",
+            FileName = safeName,
+            Filter = extension.Length > 0 ? $"{extension.TrimStart('.').ToUpperInvariant()} file|*{extension}|All files|*.*" : "All files|*.*",
+        };
+        if (dialog.ShowDialog(this) != true) return;
+        string destination = dialog.FileName;
+
+        await RunBusyAsync($"Exporting {item.Title}…", async () =>
+        {
+            ImportProgress.Value = 0;
+            ImportProgress.Visibility = Visibility.Visible;
+            var progress = new Progress<double>(v => ImportProgress.Value = v * 100);
+            await Task.Run(() => _vault.ExportAsync(item.Source, destination, progress));
+            SetStatus($"Exported to {destination}");
+        });
+    }
+
+    private async void MenuThumbnail_Click(object sender, RoutedEventArgs e)
+    {
+        if (Selected is not { } item || item.Kind == MediaKind.Document) return;
+
+        await RunBusyAsync($"Making a thumbnail for {item.Title}…", async () =>
+        {
+            var file = await Task.Run(() => _vault.RegenerateThumbnailAsync(item.Source));
+            if (file is null)
+            {
+                SetStatus("Couldn't make a thumbnail for this file (no picture in it, or libmpv-2.dll missing).");
+                return;
+            }
+            ReplaceItem(item, await Task.Run(() => new LibraryItem(file)));
+            SetStatus("Thumbnail updated.");
+        });
+    }
+
+    private void DeleteItem(LibraryItem? item)
+    {
+        if (item is null || _importing) return;
+
+        var answer = MessageBox.Show(this,
+            $"Delete \"{item.Title}\" from the vault?\n\nThe vault copy is removed for good. Your original file, if you still have it, isn't touched.",
+            "Delete from vault", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No);
+        if (answer != MessageBoxResult.Yes) return;
+
+        try
+        {
+            _vault.Delete(item.Source);
+            _settings.Positions.Remove(Path.GetFileNameWithoutExtension(item.Source.FilePath));
+            _items.Remove(item);
+            RefreshView();
+            SetStatus($"Deleted {item.Title}.");
+        }
+        catch (Exception ex)
+        {
+            SetStatus($"Couldn't delete {item.Title}: {ex.Message}");
+        }
+    }
+
+    private void More_Click(object sender, RoutedEventArgs e)
+    {
+        if (MoreButton.ContextMenu is not { } menu) return;
+        menu.PlacementTarget = MoreButton;
+        menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
+        menu.IsOpen = true;
+    }
+
+    private async void GenerateThumbnails_Click(object sender, RoutedEventArgs e)
+    {
+        var missing = _items.Where(i => i.Thumbnail is null && i.Kind != MediaKind.Document).ToList();
+        if (missing.Count == 0)
+        {
+            SetStatus("Every item already has a thumbnail.");
+            return;
+        }
+
+        await RunBusyAsync("Making thumbnails…", async () =>
+        {
+            ImportProgress.Value = 0;
+            ImportProgress.Visibility = Visibility.Visible;
+            int done = 0, made = 0;
+            foreach (var item in missing)
+            {
+                SetStatus($"Making thumbnails {done + 1} of {missing.Count}: {item.Title}");
+                var file = await Task.Run(() => _vault.RegenerateThumbnailAsync(item.Source));
+                if (file is not null)
+                {
+                    ReplaceItem(item, await Task.Run(() => new LibraryItem(file)));
+                    made++;
+                }
+                done++;
+                ImportProgress.Value = done * 100.0 / missing.Count;
+            }
+
+            string summary = $"Made {made} of {missing.Count} thumbnails.";
+            if (made < missing.Count) summary += " The rest have no picture (for example audio without cover art).";
+            SetStatus(summary);
+        });
+    }
+
+    private void OpenVaultFolder_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            System.Diagnostics.Process.Start("explorer.exe", $"\"{_vault.Root}\"");
+        }
+        catch (Exception ex)
+        {
+            SetStatus("Couldn't open the folder: " + ex.Message);
+        }
+    }
+
+    private void ReplaceItem(LibraryItem oldItem, LibraryItem newItem)
+    {
+        int index = _items.IndexOf(oldItem);
+        if (index < 0) return;
+        _items[index] = newItem;
+        if (ReferenceEquals(_nowPlaying, oldItem)) _nowPlaying = newItem;
+        Library.SelectedItem = newItem;
+        RefreshView();
+    }
+
+    /// <summary>Runs one long task at a time (shares the lock with import) and reports failures.</summary>
+    private async Task RunBusyAsync(string status, Func<Task> work)
+    {
+        if (_importing) return;
+        _importing = true;
+        ImportButton.IsEnabled = false;
+        SetStatus(status);
+        try
+        {
+            await work();
+        }
+        catch (Exception ex)
+        {
+            SetStatus("Something went wrong: " + ex.Message);
+        }
+        finally
+        {
+            _importing = false;
+            ImportButton.IsEnabled = true;
+            ImportProgress.Visibility = Visibility.Collapsed;
+        }
     }
 
     private void SetStatus(string text) => StatusText.Text = text;

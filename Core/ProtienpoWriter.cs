@@ -63,6 +63,70 @@ public static class ProtienpoWriter
         return outputPath;
     }
 
+    /// <summary>
+    /// Replaces the title and/or thumbnail of a vault file. The payload keystream depends only on the
+    /// position inside the payload, so the scrambled payload bytes are copied as-is (no re-scrambling).
+    /// The vault file keeps its random name.
+    /// </summary>
+    public static async Task RewriteHeaderAsync(ProtienpoFile file, string originalName, byte[]? thumbnail,
+        CancellationToken ct = default)
+    {
+        byte[] header = BuildHeader(file.Kind, file.Seed, originalName, thumbnail);
+        string temp = file.FilePath + ".tmp";
+        try
+        {
+            await using (var input = new FileStream(file.FilePath, FileMode.Open, FileAccess.Read, FileShare.Read,
+                             1 << 16, FileOptions.Asynchronous | FileOptions.SequentialScan))
+            await using (var output = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None,
+                             1 << 16, FileOptions.Asynchronous))
+            {
+                await output.WriteAsync(header, ct).ConfigureAwait(false);
+                input.Position = file.PayloadOffset;
+                await input.CopyToAsync(output, ChunkSize, ct).ConfigureAwait(false);
+            }
+            File.Move(temp, file.FilePath, overwrite: true);
+        }
+        catch
+        {
+            TryDelete(temp);
+            throw;
+        }
+    }
+
+    /// <summary>Writes the original, un-scrambled file to <paramref name="destinationPath"/>.</summary>
+    public static async Task ExportAsync(ProtienpoFile file, string destinationPath,
+        IProgress<double>? progress = null, CancellationToken ct = default)
+    {
+        try
+        {
+            await using Stream input = file.OpenPayload();
+            await using var output = new FileStream(destinationPath, FileMode.Create, FileAccess.Write, FileShare.None,
+                1 << 16, FileOptions.Asynchronous);
+
+            byte[] buffer = ArrayPool<byte>.Shared.Rent(ChunkSize);
+            try
+            {
+                long done = 0;
+                int read;
+                while ((read = await input.ReadAsync(buffer.AsMemory(0, ChunkSize), ct).ConfigureAwait(false)) > 0)
+                {
+                    await output.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
+                    done += read;
+                    progress?.Report(input.Length == 0 ? 1.0 : (double)done / input.Length);
+                }
+            }
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(buffer);
+            }
+        }
+        catch
+        {
+            TryDelete(destinationPath);
+            throw;
+        }
+    }
+
     private static byte[] BuildHeader(MediaKind kind, ulong seed, string title, byte[]? thumbnail)
     {
         byte[] titleBytes = EncodeTitle(title);
