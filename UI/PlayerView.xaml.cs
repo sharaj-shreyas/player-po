@@ -16,6 +16,31 @@ public partial class PlayerView : UserControl
     private static readonly double[] SpeedSteps = { 0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 3, 4 };
     private static readonly string[] Tabs = { "Playback", "Audio", "Subtitles", "Video", "Info" };
     private static readonly Brush ErrorBrush = Frozen(Color.FromRgb(0xE0, 0x80, 0x7A));
+    private static readonly Brush FloatingBarBrush = Frozen(Color.FromArgb(0xE6, 0x16, 0x19, 0x1F));
+
+    // 10-band equalizer, same bands and presets as VLC (gains in dB)
+    private static readonly int[] EqBands = { 31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000 };
+    private static readonly (string Name, double[] Gains)[] EqPresets =
+    {
+        ("Flat", new double[] { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }),
+        ("Classical", new[] { 0, 0, 0, 0, 0, 0, -7.2, -7.2, -7.2, -9.6 }),
+        ("Club", new[] { 0, 0, 8, 5.6, 5.6, 5.6, 3.2, 0, 0, 0 }),
+        ("Dance", new[] { 9.6, 7.2, 2.4, 0, 0, -5.6, -7.2, -7.2, 0, 0 }),
+        ("Full bass", new[] { -8, 9.6, 9.6, 5.6, 1.6, -4, -8, -10.4, -11.2, -11.2 }),
+        ("Bass and treble", new[] { 7.2, 5.6, 0, -7.2, -4.8, 1.6, 8, 11.2, 12, 12 }),
+        ("Full treble", new[] { -9.6, -9.6, -9.6, -4, 2.4, 11.2, 16, 16, 16, 16.8 }),
+        ("Headphones", new[] { 4.8, 11.2, 5.6, -3.2, -2.4, 1.6, 4.8, 9.6, 12.8, 14.4 }),
+        ("Large hall", new[] { 10.4, 10.4, 5.6, 5.6, 0, -4.8, -4.8, -4.8, 0, 0 }),
+        ("Live", new[] { -4.8, 0, 4, 5.6, 5.6, 5.6, 4, 2.4, 2.4, 2.4 }),
+        ("Party", new[] { 7.2, 7.2, 0, 0, 0, 0, 0, 0, 7.2, 7.2 }),
+        ("Pop", new[] { -1.6, 4.8, 7.2, 8, 5.6, 0, -2.4, -2.4, -1.6, -1.6 }),
+        ("Reggae", new[] { 0, 0, 0, -5.6, 0, 6.4, 6.4, 0, 0, 0 }),
+        ("Rock", new[] { 8, 4.8, -5.6, -8, -3.2, 4, 8.8, 11.2, 11.2, 11.2 }),
+        ("Ska", new[] { -2.4, -4.8, -4, 0, 4, 5.6, 8.8, 9.6, 11.2, 9.6 }),
+        ("Soft", new[] { 4.8, 1.6, 0, -2.4, 0, 4, 8, 9.6, 11.2, 12 }),
+        ("Soft rock", new[] { 4, 4, 2.4, 0, -4, -5.6, -3.2, 0, 2.4, 8.8 }),
+        ("Techno", new[] { 8, 5.6, 0, -5.6, -4.8, 0, 8, 9.6, 9.6, 8.8 }),
+    };
 
     private readonly DispatcherTimer _timer;
     private MpvPlayer? _player;
@@ -28,9 +53,13 @@ public partial class PlayerView : UserControl
     private string _flyoutTab = "Playback";
     private DateTime _flyoutClosedAt;
 
-    // Settings kept for this session and applied to every file
-    private bool _normalize;
-    private double _eqBass, _eqMid, _eqTreble;
+    // Mouse on the video + auto-hiding controls
+    private readonly DispatcherTimer _clickTimer;
+    private readonly DispatcherTimer _hideTimer;
+    private VideoOverlay? _overlay;
+    private Point _lastMouse = new(double.NaN, double.NaN);
+
+    // Video settings kept for this session and applied to every file
     private string _aspect = "no";
     private string _fit = "fit";
     private bool _deinterlace;
@@ -41,6 +70,17 @@ public partial class PlayerView : UserControl
         _timer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(200) };
         _timer.Tick += (_, _) => RefreshUi();
         Flyout.Closed += (_, _) => _flyoutClosedAt = DateTime.UtcNow;
+
+        // Single click waits briefly so a double-click can cancel it.
+        _clickTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(230) };
+        _clickTimer.Tick += (_, _) =>
+        {
+            _clickTimer.Stop();
+            TogglePlay();
+        };
+
+        _hideTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2.5) };
+        _hideTimer.Tick += (_, _) => HideChrome();
     }
 
     public AppSettings Settings { get; set; } = new();
@@ -96,6 +136,8 @@ public partial class PlayerView : UserControl
         }
 
         _timer.Start();
+        EnsureOverlay();
+        QueueOverlayUpdate();
         if (Flyout.IsOpen) BuildFlyout();
     }
 
@@ -105,9 +147,12 @@ public partial class PlayerView : UserControl
         SavePosition();
         Settings.Save();
         _timer.Stop();
+        _hideTimer.Stop();
+        _clickTimer.Stop();
         Flyout.IsOpen = false;
         _player?.Stop();
         _current = null;
+        _overlay?.Hide();
     }
 
     /// <summary>Call when the app closes.</summary>
@@ -115,6 +160,8 @@ public partial class PlayerView : UserControl
     {
         SavePosition();
         _timer.Stop();
+        _overlay?.Close();
+        _overlay = null;
         _player?.Dispose();
         _player = null;
     }
@@ -139,6 +186,7 @@ public partial class PlayerView : UserControl
             _player.Log += message => System.Diagnostics.Debug.WriteLine("mpv " + message);
             _player.SetVolume(Settings.Volume);
             _player.SetProperty("sub-scale", MpvPlayer.Num(Settings.SubtitleScale));
+            ApplyAudioFilters();
             return true;
         }
         catch (DllNotFoundException)
@@ -486,22 +534,56 @@ public partial class PlayerView : UserControl
             c => channels.StartsWith(c, StringComparison.Ordinal), c => p.SetProperty("audio-channels", c));
 
         AddHeader("Equalizer");
-        AddSlider("Bass", -12, 12, 1, _eqBass, Db, v => { _eqBass = v; ApplyAudioFilters(); }, 0);
-        AddSlider("Mids", -12, 12, 1, _eqMid, Db, v => { _eqMid = v; ApplyAudioFilters(); }, 0);
-        AddSlider("Treble", -12, 12, 1, _eqTreble, Db, v => { _eqTreble = v; ApplyAudioFilters(); }, 0);
-        AddToggles(("Normalize loudness", _normalize, on => { _normalize = on; ApplyAudioFilters(); }));
-        AddNote("Normalize evens out quiet dialogue and loud scenes.");
+        AddToggles(
+            ("Equalizer on", Settings.EqualizerOn, on => { Settings.EqualizerOn = on; ApplyAudioFilters(); }),
+            ("Normalize loudness", Settings.Normalize, on => { Settings.Normalize = on; ApplyAudioFilters(); }));
+        AddChoices(EqPresets.Select(preset => (preset.Name, preset.Name)),
+            name => name == Settings.EqualizerPreset,
+            name =>
+            {
+                double[] gains = EqPresets.First(preset => preset.Name == name).Gains;
+                Array.Copy(gains, Settings.Equalizer, EqBands.Length);
+                Settings.EqualizerPreset = name;
+                Settings.EqualizerOn = true;
+                ApplyAudioFilters();
+                BuildFlyoutBody(); // move the sliders to the preset
+            });
+        AddSlider("Preamp", -20, 20, 0.5, Settings.Preamp, Db, v => { Settings.Preamp = v; ApplyAudioFilters(); }, 0);
+        for (int i = 0; i < EqBands.Length; i++)
+        {
+            int band = i;
+            AddSlider(BandLabel(EqBands[band]), -20, 20, 0.5, Settings.Equalizer[band], Db, v =>
+            {
+                Settings.Equalizer[band] = v;
+                Settings.EqualizerPreset = "Custom";
+                Settings.EqualizerOn = true;
+                ApplyAudioFilters();
+            }, 0);
+        }
+        AddNote("Normalize evens out quiet dialogue and loud scenes. Lower the preamp if boosted bands crackle.");
     }
 
-    private static string Db(double v) => $"{v:+0;-0;0} dB";
+    private static string BandLabel(int hz) => hz >= 1000 ? $"{hz / 1000} kHz" : $"{hz} Hz";
+
+    private static string Db(double v) => $"{v:+0.#;-0.#;0} dB";
 
     private void ApplyAudioFilters()
     {
         var filters = new List<string>();
-        if (_normalize) filters.Add("lavfi=[dynaudnorm=f=150:g=15]");
-        if (_eqBass != 0) filters.Add($"lavfi=[bass=g={MpvPlayer.Num(_eqBass)}]");
-        if (_eqMid != 0) filters.Add($"lavfi=[equalizer=f=1000:t=q:w=1:g={MpvPlayer.Num(_eqMid)}]");
-        if (_eqTreble != 0) filters.Add($"lavfi=[treble=g={MpvPlayer.Num(_eqTreble)}]");
+        if (Settings.Normalize) filters.Add("lavfi=[dynaudnorm=f=150:g=15]");
+
+        if (Settings.EqualizerOn)
+        {
+            var chain = new List<string>();
+            if (Settings.Preamp != 0) chain.Add($"volume={MpvPlayer.Num(Settings.Preamp)}dB");
+            for (int i = 0; i < EqBands.Length; i++)
+            {
+                double gain = Settings.Equalizer[i];
+                if (gain != 0) chain.Add($"equalizer=f={EqBands[i]}:t=o:w=1:g={MpvPlayer.Num(gain)}");
+            }
+            if (chain.Count > 0) filters.Add($"lavfi=[{string.Join(",", chain)}]");
+        }
+
         _player?.SetProperty("af", string.Join(",", filters));
     }
 
@@ -640,6 +722,131 @@ public partial class PlayerView : UserControl
         >= 1_000_000 => $"{bitsPerSecond / 1_000_000:0.0} Mbps",
         _ => $"{bitsPerSecond / 1000:0} kbps",
     };
+
+    // =====================================================================
+    // Video overlay: click to pause, double-click fullscreen, auto-hide
+    // =====================================================================
+
+    private void EnsureOverlay()
+    {
+        if (_overlay is not null) return;
+        var window = Window.GetWindow(this);
+        if (window is null) return;
+
+        _overlay = new VideoOverlay(window);
+        _overlay.MouseLeftButtonDown += Overlay_MouseLeftButtonDown;
+        _overlay.MouseRightButtonUp += (_, e) =>
+        {
+            if (IsOverFloatingControls()) return;
+            OpenFlyout(_flyoutTab);
+            e.Handled = true;
+        };
+        _overlay.MouseMove += (_, e) =>
+        {
+            Point position = e.GetPosition(_overlay);
+            if (position == _lastMouse) return; // ignore fake moves caused by layout changes
+            _lastMouse = position;
+            ShowChrome();
+        };
+        _overlay.MouseWheel += (_, e) =>
+        {
+            if (Flyout.IsOpen) return;
+            ChangeVolume(e.Delta > 0 ? 5 : -5);
+            e.Handled = true;
+        };
+        _overlay.PreviewKeyDown += (_, e) =>
+        {
+            if (HandleKey(e.Key)) e.Handled = true;
+        };
+
+        window.LocationChanged += (_, _) => UpdateOverlay();
+        window.StateChanged += (_, _) => QueueOverlayUpdate();
+        Video.SizeChanged += (_, _) => UpdateOverlay();
+        IsVisibleChanged += (_, _) => QueueOverlayUpdate();
+    }
+
+    private void UpdateOverlay()
+    {
+        if (_overlay is null) return;
+        if (Visibility != Visibility.Visible || !IsVisible || _current is null)
+        {
+            _overlay.Hide();
+            return;
+        }
+        _overlay.Cover(Video);
+    }
+
+    private void QueueOverlayUpdate() => Dispatcher.InvokeAsync(UpdateOverlay, DispatcherPriority.Loaded);
+
+    private void Overlay_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (IsOverFloatingControls()) return;
+
+        Window.GetWindow(this)?.Activate(); // keep keyboard focus in the main window
+        _clickTimer.Stop();
+        if (e.ClickCount >= 2)
+            FullscreenToggleRequested?.Invoke(this, EventArgs.Empty);
+        else
+            _clickTimer.Start();
+        e.Handled = true;
+    }
+
+    private bool IsOverFloatingControls() =>
+        _overlay is not null
+        && ReferenceEquals(Controls.Parent, _overlay.Root)
+        && Controls.Visibility == Visibility.Visible
+        && Controls.IsMouseOver;
+
+    /// <summary>In fullscreen the control bar floats over the video inside the overlay window.</summary>
+    private void MoveControls(bool floating)
+    {
+        EnsureOverlay();
+        if (_overlay is null) return;
+
+        if (floating && ReferenceEquals(Controls.Parent, RootGrid))
+        {
+            RootGrid.Children.Remove(Controls);
+            Controls.VerticalAlignment = VerticalAlignment.Bottom;
+            Controls.Background = FloatingBarBrush;
+            Controls.BorderThickness = new Thickness(0);
+            _overlay.Root.Children.Add(Controls);
+        }
+        else if (!floating && ReferenceEquals(Controls.Parent, _overlay.Root))
+        {
+            _overlay.Root.Children.Remove(Controls);
+            Controls.VerticalAlignment = VerticalAlignment.Stretch;
+            Controls.Background = (Brush)FindResource("SurfaceBrush");
+            Controls.BorderThickness = new Thickness(0, 1, 0, 0);
+            Controls.Visibility = Visibility.Visible;
+            _overlay.Cursor = null;
+            RootGrid.Children.Add(Controls); // still has Grid.Row = 2
+        }
+        QueueOverlayUpdate();
+    }
+
+    private void ShowChrome()
+    {
+        if (_overlay is null) return;
+        _overlay.Cursor = null;
+        Controls.Visibility = Visibility.Visible;
+        _hideTimer.Stop();
+        if (_isFullscreen) _hideTimer.Start();
+    }
+
+    /// <summary>Fullscreen only: hide the floating bar and the mouse pointer after a short idle.</summary>
+    private void HideChrome()
+    {
+        _hideTimer.Stop();
+        if (_overlay is null || !_isFullscreen) return;
+
+        if (Flyout.IsOpen || Controls.IsMouseOver)
+        {
+            _hideTimer.Start(); // still in use, check again later
+            return;
+        }
+        Controls.Visibility = Visibility.Hidden;
+        _overlay.Cursor = Cursors.None;
+    }
 
     // =====================================================================
     // Panel building helpers

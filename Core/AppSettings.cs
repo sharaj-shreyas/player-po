@@ -15,6 +15,13 @@ public sealed class AppSettings
     public double SubtitleScale { get; set; } = 1;
     public bool AutoplayNext { get; set; } = true;
     public bool RememberPosition { get; set; } = true;
+
+    // Audio
+    public bool Normalize { get; set; }
+    public bool EqualizerOn { get; set; }
+    public string EqualizerPreset { get; set; } = "Flat";
+    public double Preamp { get; set; }
+    public double[] Equalizer { get; set; } = new double[10];
     public Dictionary<string, double> Positions { get; set; } = new();
 
     public static AppSettings Load()
@@ -22,7 +29,12 @@ public sealed class AppSettings
         try
         {
             if (File.Exists(FilePath))
-                return JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(FilePath)) ?? new AppSettings();
+            {
+                var settings = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(FilePath)) ?? new AppSettings();
+                if (settings.Equalizer is not { Length: 10 }) settings.Equalizer = new double[10];
+                settings.Positions ??= new();
+                return settings;
+            }
         }
         catch
         {

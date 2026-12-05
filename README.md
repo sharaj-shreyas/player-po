@@ -42,7 +42,8 @@ Core/
 UI/
   LibraryItem.cs             grid card model, thumbnail decoded from bytes
   VideoHost.cs               Win32 child window mpv renders into
-  PlayerView.xaml(.cs)       player screen: seek bar, play/pause, volume, speed, fullscreen
+  PlayerView.xaml(.cs)       player screen: control bar, settings panel, shortcuts
+  VideoOverlay.cs            transparent window over the video: clicks, floating fullscreen controls
 Themes/Dark.xaml             dark theme, chips, cards, slim scrollbars
 MainWindow.xaml(.cs)         library grid, filters, search, import, drag and drop, image viewer
 ```
@@ -83,10 +84,13 @@ This hides files from casual browsing; it is not strong encryption.
 | F | Fullscreen |
 | I | Media info |
 | Esc | Close panel, leave fullscreen, back to library |
+| Click video | Play / pause |
+| Double-click video | Fullscreen |
+| Right-click video | Settings panel |
 
 Settings panel (gear button): speed, chapters, loop and A-B repeat, frame stepping, autoplay next,
 resume position, always on top, snapshot; audio track, volume boost, audio delay, channels,
-3-band equalizer, loudness normalization; subtitle track, load .srt/.ass, delay, size, position;
+10-band equalizer with VLC presets and preamp, loudness normalization; subtitle track, load .srt/.ass, delay, size, position;
 aspect ratio, fit/fill/stretch, zoom, rotate, brightness/contrast/saturation/gamma/hue, deinterlace;
 media info. Settings live in `PlayerPo.settings.json` next to the exe (resume points are keyed by
 vault id, never by title).
