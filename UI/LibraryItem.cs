@@ -23,7 +23,7 @@ public sealed class LibraryItem
         MediaKind.Video => "VIDEO",
         MediaKind.Image => "IMAGE",
         MediaKind.Audio => "AUDIO",
-        _ => "DOC",
+        _ => Source.Extension.Length > 1 ? Source.Extension.TrimStart('.').ToUpperInvariant() : "DOC",
     };
 
     // Segoe Fluent Icons / Segoe MDL2 Assets glyphs (ship with Windows 10/11)

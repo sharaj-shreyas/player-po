@@ -98,5 +98,8 @@
 
         <!-- Player (video / audio) -->
         <ui:PlayerView x:Name="Player" Grid.RowSpan="3" Visibility="Collapsed"/>
+
+        <!-- Document viewer (PDF, text) -->
+        <ui:DocumentView x:Name="DocView" Grid.RowSpan="3" Visibility="Collapsed"/>
     </Grid>
 </Window>

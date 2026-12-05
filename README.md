@@ -39,6 +39,7 @@ Core/
   Mpv/MpvNative.cs           libmpv P/Invoke declarations
   Mpv/MpvPlayer.cs           one mpv instance: options, commands, event thread, state
   Mpv/ProtienpoProtocol.cs   protienpo:// stream callbacks (read/seek/size/close in RAM)
+  Pdf/PdfThumbnailer.cs      first-page thumbnail via Windows.Data.Pdf (in memory)
   Mpv/MpvThumbnailer.cs      hidden mpv, software render API, one frame to JPEG in memory
   AppSettings.cs             PlayerPo.settings.json (volume, EQ, resume points by vault id)
 UI/
@@ -47,6 +48,8 @@ UI/
   PlayerView.xaml(.cs)       player screen: control bar, settings panel, shortcuts
   VideoOverlay.cs            transparent window over the video: clicks, floating fullscreen controls
   InputDialog.cs             small dark text dialog (rename)
+  DocumentView.xaml(.cs)     PDF viewer (virtualized pages, zoom) and text viewer
+  PdfPageItem.cs             one PDF page: size, zoom, bitmap rendered only while on screen
 Themes/Dark.xaml             dark theme, chips, cards, slim scrollbars
 MainWindow.xaml(.cs)         library grid, filters, search, import, drag and drop, image viewer
 ```
@@ -97,6 +100,12 @@ resume position, always on top, snapshot; audio track, volume boost, audio delay
 aspect ratio, fit/fill/stretch, zoom, rotate, brightness/contrast/saturation/gamma/hue, deinterlace;
 media info. Settings live in `PlayerPo.settings.json` next to the exe (resume points are keyed by
 vault id, never by title).
+
+## Documents
+
+PDFs open in-app with Windows' built-in PDF engine (Windows.Data.Pdf), reading straight from RAM:
+scroll, Ctrl+wheel or +/- to zoom, 0 to fit width. Text files (.txt .md .csv .json .log) open as text.
+Word, Excel and PowerPoint files offer "Export original", since Windows has no offline viewer for them.
 
 ## Phases
 

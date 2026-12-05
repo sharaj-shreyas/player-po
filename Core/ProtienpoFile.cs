@@ -24,6 +24,9 @@ public sealed class ProtienpoFile
     /// <summary>Original file name including extension, e.g. "holiday.mp4".</summary>
     public string OriginalName { get; }
     public string Title => Path.GetFileNameWithoutExtension(OriginalName);
+    /// <summary>Lower-case extension of the original file, e.g. ".pdf".</summary>
+    public string Extension => Path.GetExtension(OriginalName).ToLowerInvariant();
+    public bool IsPdf => Extension == ".pdf";
     /// <summary>Un-scrambled JPEG thumbnail bytes, or null.</summary>
     public byte[]? Thumbnail { get; }
     public long PayloadOffset { get; }

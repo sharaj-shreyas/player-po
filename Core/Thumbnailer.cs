@@ -1,5 +1,6 @@
 using System.Windows.Media.Imaging;
 using PlayerPo.Core.Mpv;
+using PlayerPo.Core.Pdf;
 
 namespace PlayerPo.Core;
 
@@ -25,6 +26,9 @@ public static class Thumbnailer
                 return MpvThumbnailer.TryCapture(source, seekIntoVideo: true, Width);
             case MediaKind.Audio:
                 return MpvThumbnailer.TryCapture(source, seekIntoVideo: false, Width, timeoutMs: 4000);
+            case MediaKind.Document when plainFilePath is not null
+                                         && Path.GetExtension(plainFilePath).Equals(".pdf", StringComparison.OrdinalIgnoreCase):
+                return PdfThumbnailer.TryCreate(() => File.OpenRead(plainFilePath), Width);
             default:
                 return null;
         }
@@ -33,6 +37,8 @@ public static class Thumbnailer
     /// <summary>Thumbnail for a file already in the vault, decoded in RAM.</summary>
     public static byte[]? TryCreate(ProtienpoFile file)
     {
+        if (file.Kind == MediaKind.Document)
+            return file.IsPdf ? PdfThumbnailer.TryCreate(file.OpenPayload, Width) : null;
         if (file.Kind == MediaKind.Image && TryWpf(file.OpenPayload) is { } fromWpf)
             return fromWpf;
         return TryCreate(ProtienpoProtocol.UrlFor(file), file.Kind);

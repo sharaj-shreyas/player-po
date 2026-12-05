@@ -40,6 +40,8 @@ public partial class MainWindow : Window
         Player.FullscreenToggleRequested += (_, _) => SetFullscreen(!_fullscreen);
         Player.NextRequested += (_, _) => PlayAdjacent(1);
         Player.PreviousRequested += (_, _) => PlayAdjacent(-1);
+        DocView.CloseRequested += (_, _) => CloseDocument();
+        DocView.ExportRequested += async (_, file) => await ExportFileAsync(file);
         Closing += (_, _) =>
         {
             Player.Shutdown();
@@ -203,6 +205,12 @@ public partial class MainWindow : Window
             return;
         }
 
+        if (DocView.Visibility == Visibility.Visible)
+        {
+            if (DocView.HandleKey(e.Key)) e.Handled = true;
+            return; // other keys scroll the document
+        }
+
         if (Viewer.Visibility == Visibility.Visible)
         {
             if (e.Key == Key.Escape)
@@ -245,7 +253,8 @@ public partial class MainWindow : Window
                 SetStatus($"Playing {item.Title}");
                 break;
             default:
-                SetStatus("Opening documents comes in a later step.");
+                _ = DocView.OpenAsync(item.Source);
+                SetStatus($"Opened {item.Title}");
                 break;
         }
     }
@@ -366,7 +375,7 @@ public partial class MainWindow : Window
         MenuRename.IsEnabled = !_importing;
         MenuExport.IsEnabled = !_importing;
         MenuDelete.IsEnabled = !_importing;
-        MenuThumbnail.IsEnabled = !_importing && item.Kind != MediaKind.Document;
+        MenuThumbnail.IsEnabled = !_importing && CanHaveThumbnail(item);
     }
 
     private void MenuOpen_Click(object sender, RoutedEventArgs e)
@@ -395,9 +404,15 @@ public partial class MainWindow : Window
 
     private async void MenuExport_Click(object sender, RoutedEventArgs e)
     {
-        if (Selected is not { } item || _importing) return;
+        if (Selected is { } item) await ExportFileAsync(item.Source);
+    }
 
-        string name = item.Source.OriginalName;
+    /// <summary>Asks where to save, then writes the original, un-scrambled file there.</summary>
+    private async Task ExportFileAsync(ProtienpoFile file)
+    {
+        if (_importing) return;
+
+        string name = file.OriginalName;
         string extension = Path.GetExtension(name);
         string safeName = string.Concat(name.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c));
         var dialog = new SaveFileDialog
@@ -409,19 +424,19 @@ public partial class MainWindow : Window
         if (dialog.ShowDialog(this) != true) return;
         string destination = dialog.FileName;
 
-        await RunBusyAsync($"Exporting {item.Title}…", async () =>
+        await RunBusyAsync($"Exporting {file.Title}…", async () =>
         {
             ImportProgress.Value = 0;
             ImportProgress.Visibility = Visibility.Visible;
             var progress = new Progress<double>(v => ImportProgress.Value = v * 100);
-            await Task.Run(() => _vault.ExportAsync(item.Source, destination, progress));
+            await Task.Run(() => _vault.ExportAsync(file, destination, progress));
             SetStatus($"Exported to {destination}");
         });
     }
 
     private async void MenuThumbnail_Click(object sender, RoutedEventArgs e)
     {
-        if (Selected is not { } item || item.Kind == MediaKind.Document) return;
+        if (Selected is not { } item || !CanHaveThumbnail(item)) return;
 
         await RunBusyAsync($"Making a thumbnail for {item.Title}…", async () =>
         {
@@ -469,7 +484,7 @@ public partial class MainWindow : Window
 
     private async void GenerateThumbnails_Click(object sender, RoutedEventArgs e)
     {
-        var missing = _items.Where(i => i.Thumbnail is null && i.Kind != MediaKind.Document).ToList();
+        var missing = _items.Where(i => i.Thumbnail is null && CanHaveThumbnail(i)).ToList();
         if (missing.Count == 0)
         {
             SetStatus("Every item already has a thumbnail.");
@@ -510,6 +525,16 @@ public partial class MainWindow : Window
         {
             SetStatus("Couldn't open the folder: " + ex.Message);
         }
+    }
+
+    private static bool CanHaveThumbnail(LibraryItem item) =>
+        item.Kind != MediaKind.Document || item.Source.IsPdf;
+
+    private void CloseDocument()
+    {
+        DocView.Close();
+        DocView.Visibility = Visibility.Collapsed;
+        Library.Focus();
     }
 
     private void ReplaceItem(LibraryItem oldItem, LibraryItem newItem)

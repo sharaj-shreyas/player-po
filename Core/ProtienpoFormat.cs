@@ -50,10 +50,17 @@ public static class ProtienpoFormat
 
         // Document
         [".pdf"] = MediaKind.Document, [".txt"] = MediaKind.Document, [".md"] = MediaKind.Document,
+        [".csv"] = MediaKind.Document, [".json"] = MediaKind.Document, [".log"] = MediaKind.Document,
         [".docx"] = MediaKind.Document, [".xlsx"] = MediaKind.Document, [".pptx"] = MediaKind.Document,
     };
 
     public static IEnumerable<string> SupportedExtensions => KindByExtension.Keys;
+
+    /// <summary>Documents Player Po shows as plain text.</summary>
+    public static readonly HashSet<string> TextExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".txt", ".md", ".csv", ".json", ".log",
+    };
 
     public static bool TryGetKind(string path, out MediaKind kind) =>
         KindByExtension.TryGetValue(Path.GetExtension(path), out kind);
