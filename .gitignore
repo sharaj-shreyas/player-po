@@ -6,3 +6,12 @@ Vault/
 # libmpv is ~100 MB, over GitHub's file limit
 native/*.dll
 publish/
+
+# Personal data, never commit (normally these live next to the exe in bin/ or publish/, already ignored)
+*.protienpo
+*.protienpo.tmp
+library.idx
+library.idx.*
+PlayerPo.settings.json
+Themes/*.json
+!Themes/*.xaml

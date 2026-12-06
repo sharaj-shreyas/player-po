@@ -21,9 +21,9 @@ public sealed class SecretCode
     /// <summary>The token for a key ("A", "7", "Up"...), or null for keys that don't count (Shift, Ctrl...).</summary>
     public static string? Token(Key key)
     {
-        if (key is >= Key.A and <= Key.Z) return key.ToString();
-        if (key is >= Key.D0 and <= Key.D9) return ((int)(key - Key.D0)).ToString();
-        if (key is >= Key.NumPad0 and <= Key.NumPad9) return ((int)(key - Key.NumPad0)).ToString();
+        if (key >= Key.A && key <= Key.Z) return key.ToString();
+        if (key >= Key.D0 && key <= Key.D9) return ((int)(key - Key.D0)).ToString();
+        if (key >= Key.NumPad0 && key <= Key.NumPad9) return ((int)(key - Key.NumPad0)).ToString();
         return key switch
         {
             Key.Up or Key.Down or Key.Left or Key.Right => key.ToString(),

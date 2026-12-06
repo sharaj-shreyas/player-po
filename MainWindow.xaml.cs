@@ -28,6 +28,7 @@ public partial class MainWindow : Window
     private bool _importing;
     private bool _fullscreen;
     private bool _unlocked;
+    private bool _selectMode;
     private readonly SecretCode _secret = new();
     private int _failedPins;
     private DateTime _pinBlockedUntil = DateTime.MinValue;
@@ -63,8 +64,13 @@ public partial class MainWindow : Window
         ImageView.FullscreenToggleRequested += (_, _) => SetFullscreen(!_fullscreen);
         ImageView.OpenInPlayerRequested += (_, item) => PlayItem(item, loop: true);
 
+        Multi.CloseRequested += (_, _) => CloseMultiView();
+        Multi.FullscreenToggleRequested += (_, _) => SetFullscreen(!_fullscreen);
+        Multi.AddRequested += (_, _) => AddToMultiView();
+
         Closing += (_, _) =>
         {
+            Multi.CloseAll();
             Player.Shutdown();
             _settings.Save();
         };
@@ -146,6 +152,7 @@ public partial class MainWindow : Window
             _viewName = null;
         }
 
+        Library.SelectedItems.Clear();
         ApplySort();
         RebuildViewHeader();
         RebuildSidebar();
@@ -404,6 +411,7 @@ public partial class MainWindow : Window
         }
         if (_viewKind == LibraryViewKind.Private)
         {
+            AddViewAction("Add from library…", AddFromLibraryToPrivate);
             AddViewAction("Secret code", ChangeSecretCode);
             AddViewAction("Change PIN", ChangePin);
             AddViewAction("Lock", LockPrivateSpace);
@@ -637,6 +645,127 @@ public partial class MainWindow : Window
         SetStatus(hidden
             ? $"Moved {Describe(items)} to the private space."
             : $"Moved {Describe(items)} back to your library.");
+    }
+
+    // =====================================================================
+    // Selecting several items (tick boxes) and the selection bar
+    // =====================================================================
+
+    private void SelectMode_Click(object sender, RoutedEventArgs e) => SetSelectMode(!_selectMode);
+
+    private void SetSelectMode(bool on)
+    {
+        _selectMode = on;
+        Library.Tag = on ? "select" : null; // shows every card's tick box
+        SelectButton.Content = on ? "Cancel selecting" : "Select";
+        if (!on) Library.SelectedItems.Clear();
+        UpdateSelectionBar();
+    }
+
+    private void SelectAll_Click(object sender, RoutedEventArgs e)
+    {
+        Library.SelectAll();
+        if (!_selectMode) SetSelectMode(true);
+    }
+
+    private void SelectDone_Click(object sender, RoutedEventArgs e) => SetSelectMode(false);
+
+    private void Library_SelectionChanged(object sender, SelectionChangedEventArgs e) => UpdateSelectionBar();
+
+    private void UpdateSelectionBar()
+    {
+        int count = Library.SelectedItems.Count;
+        bool show = count >= 2 || (_selectMode && count >= 1);
+        SelectionBar.Visibility = Show(show);
+        if (!show) return;
+
+        var selected = SelectedItems();
+        int videos = selected.Count(i => i.Kind == MediaKind.Video);
+        SelectionText.Text = $"{count} selected";
+        BarPlayTogether.Visibility = Show(videos >= 2);
+        BarPlayTogether.Content = videos > MultiView.MaxTiles ? $"Play first {MultiView.MaxTiles} together" : $"Play {videos} together";
+        BarUnhide.Visibility = Show(_viewKind == LibraryViewKind.Private);
+    }
+
+    private void BarPlayTogether_Click(object sender, RoutedEventArgs e)
+    {
+        var videos = SelectedItems().Where(i => i.Kind == MediaKind.Video).Take(MultiView.MaxTiles).ToList();
+        if (videos.Count < 2)
+        {
+            SetStatus("Pick at least two videos to play together.");
+            return;
+        }
+        _ = OpenMultiViewAsync(videos);
+    }
+
+    /// <summary>
+    /// Pulls items into the private space. Lives only inside the private space, so nothing
+    /// in the normal library ever hints that the private space exists.
+    /// </summary>
+    private void AddFromLibraryToPrivate()
+    {
+        if (!_unlocked) return;
+        var candidates = _items.Where(i => !_index.Hidden.Contains(i.Id)).ToList();
+        if (candidates.Count == 0)
+        {
+            SetStatus("Your library has nothing left to move.");
+            return;
+        }
+
+        var picker = new LibraryPickerDialog(this, "Add to private space",
+            "Tick the items to move into the private space. They disappear from the library.",
+            candidates, "Move to private space");
+        if (picker.ShowDialog() != true || picker.Picked.Count == 0) return;
+
+        foreach (var item in picker.Picked) _index.Hidden.Add(item.Id);
+        SaveIndex();
+        RebuildSidebar();
+        RefreshView();
+        SetStatus($"Moved {Describe(picker.Picked.ToList())} to the private space.");
+    }
+
+    // =====================================================================
+    // Multi-view: several videos at once
+    // =====================================================================
+
+    private async Task OpenMultiViewAsync(List<LibraryItem> videos)
+    {
+        SetSelectMode(false);
+        Multi.Settings = _settings;
+        await Multi.OpenAsync(videos);
+        Multi.IsFullscreen = _fullscreen;
+        SetStatus($"Watching {videos.Count} videos together");
+    }
+
+    private async void AddToMultiView()
+    {
+        int room = MultiView.MaxTiles - Multi.TileCount;
+        if (room <= 0) return;
+
+        var shownIds = Multi.ItemIds;
+        var candidates = _view.Cast<LibraryItem>()
+            .Where(i => i.Kind == MediaKind.Video && !shownIds.Contains(i.Id))
+            .ToList();
+        if (candidates.Count == 0)
+        {
+            Multi.Osd("No other videos in this view");
+            return;
+        }
+
+        var picker = new LibraryPickerDialog(this, "Add videos",
+            $"Pick up to {room} more video{(room == 1 ? "" : "s")}.", candidates, "Add", maxPicks: room);
+        if (picker.ShowDialog() != true) return;
+        foreach (var item in picker.Picked) await Multi.AddAsync(item);
+    }
+
+    private void CloseMultiView()
+    {
+        SetFullscreen(false);
+        Multi.CloseAll();
+        Multi.Visibility = Visibility.Collapsed;
+        foreach (var item in _items) item.UpdateProgress(_settings);
+        RefreshView();
+        Library.Focus();
     }
 
     // =====================================================================
@@ -875,6 +1004,7 @@ public partial class MainWindow : Window
 
         Player.IsFullscreen = on && Player.Visibility == Visibility.Visible;
         ImageView.IsFullscreen = on && ImageView.Visibility == Visibility.Visible;
+        Multi.IsFullscreen = on && Multi.Visibility == Visibility.Visible;
     }
 
     // =====================================================================
@@ -883,6 +1013,12 @@ public partial class MainWindow : Window
 
     private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
+        if (Multi.Visibility == Visibility.Visible && Player.Visibility != Visibility.Visible)
+        {
+            if (Multi.HandleKey(e.Key)) e.Handled = true;
+            return;
+        }
+
         if (Player.Visibility == Visibility.Visible)
         {
             if (Player.HandleKey(e.Key)) e.Handled = true;
@@ -982,7 +1118,7 @@ public partial class MainWindow : Window
         MenuMoveUp.Visibility = Show(inPlaylist && single);
         MenuMoveDown.Visibility = Show(inPlaylist && single);
         MenuForget.Visibility = Show(_viewKind == LibraryViewKind.Continue);
-        MenuHide.Visibility = Show(_unlocked && _viewKind != LibraryViewKind.Private);
+        MenuPlayTogether.Visibility = Show(selected.Count(i => i.Kind == MediaKind.Video) >= 2);
         MenuUnhide.Visibility = Show(_viewKind == LibraryViewKind.Private);
     }
 
@@ -1001,7 +1137,6 @@ public partial class MainWindow : Window
     private void MenuRemovePlaylist_Click(object sender, RoutedEventArgs e) => RemoveSelectionFromCurrentList();
     private void MenuMoveUp_Click(object sender, RoutedEventArgs e) => MoveInPlaylist(-1);
     private void MenuMoveDown_Click(object sender, RoutedEventArgs e) => MoveInPlaylist(1);
-    private void MenuHide_Click(object sender, RoutedEventArgs e) => SetHidden(true);
     private void MenuUnhide_Click(object sender, RoutedEventArgs e) => SetHidden(false);
 
     private void MenuForget_Click(object sender, RoutedEventArgs e)

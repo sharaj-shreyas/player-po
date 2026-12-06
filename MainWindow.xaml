@@ -64,6 +64,7 @@
             <Grid Grid.Column="1">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
                     <RowDefinition Height="*"/>
                 </Grid.RowDefinitions>
 
@@ -75,11 +76,37 @@
                     </StackPanel>
                     <Button x:Name="SortButton" DockPanel.Dock="Right" Style="{StaticResource PillButton}"
                             Margin="8,0,0,0" VerticalAlignment="Center" Click="Sort_Click" ToolTip="Sort"/>
+                    <Button x:Name="SelectButton" DockPanel.Dock="Right" Style="{StaticResource PillButton}" Content="Select"
+                            Margin="8,0,0,0" VerticalAlignment="Center" Click="SelectMode_Click"
+                            ToolTip="Show tick boxes to pick several items"/>
                     <StackPanel x:Name="ViewActions" DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center"/>
                 </DockPanel>
 
-                <!-- Library grid (Ctrl / Shift click to select several) -->
-                <ListBox x:Name="Library" Grid.Row="1" Style="{StaticResource LibraryList}" SelectionMode="Extended"
+                <!-- Selection bar: appears when several items are ticked -->
+                <Border x:Name="SelectionBar" Grid.Row="1" Margin="24,8,24,0" Padding="14,8" Visibility="Collapsed"
+                        Background="{DynamicResource CardBrush}" BorderBrush="{DynamicResource AccentBrush}" BorderThickness="1"
+                        CornerRadius="{DynamicResource CardRadius}">
+                    <DockPanel>
+                        <TextBlock x:Name="SelectionText" DockPanel.Dock="Left" FontWeight="SemiBold" VerticalAlignment="Center"
+                                   Margin="0,0,16,0"/>
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Button Style="{StaticResource PillButton}" Content="Select all" Margin="6,0,0,0" Click="SelectAll_Click"/>
+                            <Button Style="{StaticResource PillButton}" Content="Done" Margin="6,0,0,0" Click="SelectDone_Click"/>
+                        </StackPanel>
+                        <WrapPanel VerticalAlignment="Center">
+                            <Button x:Name="BarPlayTogether" Style="{StaticResource AccentButton}" Content="Play together"
+                                    Margin="0,0,6,0" Click="BarPlayTogether_Click" ToolTip="Watch the ticked videos side by side"/>
+                            <Button Style="{StaticResource PillButton}" Content="Add to collection" Margin="0,0,6,0" Click="MenuAddCollection_Click"/>
+                            <Button Style="{StaticResource PillButton}" Content="Add to playlist" Margin="0,0,6,0" Click="MenuAddPlaylist_Click"/>
+                            <Button x:Name="BarUnhide" Style="{StaticResource PillButton}" Content="Move out of private" Margin="0,0,6,0" Click="MenuUnhide_Click"/>
+                            <Button Style="{StaticResource PillButton}" Content="Export" Margin="0,0,6,0" Click="MenuExport_Click"/>
+                            <Button Style="{StaticResource PillButton}" Content="Delete" Margin="0,0,6,0" Click="MenuDelete_Click"/>
+                        </WrapPanel>
+                    </DockPanel>
+                </Border>
+
+                <!-- Library grid (tick boxes, or Ctrl / Shift click, to select several) -->
+                <ListBox x:Name="Library" Grid.Row="2" SelectionChanged="Library_SelectionChanged" Style="{StaticResource LibraryList}" SelectionMode="Extended"
                          MouseDoubleClick="Library_MouseDoubleClick" ContextMenuOpening="Library_ContextMenuOpening">
                     <ListBox.ContextMenu>
                         <ContextMenu>
@@ -91,11 +118,11 @@
                             <MenuItem x:Name="MenuAddCollection" Header="Add to collection…" Click="MenuAddCollection_Click"/>
                             <MenuItem x:Name="MenuRemoveCollection" Header="Remove from this collection" Click="MenuRemoveCollection_Click"/>
                             <MenuItem x:Name="MenuAddPlaylist" Header="Add to playlist…" Click="MenuAddPlaylist_Click"/>
+                            <MenuItem x:Name="MenuPlayTogether" Header="Play together" Click="BarPlayTogether_Click"/>
                             <MenuItem x:Name="MenuRemovePlaylist" Header="Remove from this playlist" Click="MenuRemovePlaylist_Click"/>
                             <MenuItem x:Name="MenuMoveUp" Header="Move up in playlist" Click="MenuMoveUp_Click"/>
                             <MenuItem x:Name="MenuMoveDown" Header="Move down in playlist" Click="MenuMoveDown_Click"/>
                             <MenuItem x:Name="MenuForget" Header="Remove from Continue watching" Click="MenuForget_Click"/>
-                            <MenuItem x:Name="MenuHide" Header="Move to private space" Click="MenuHide_Click"/>
                             <MenuItem x:Name="MenuUnhide" Header="Move out of private space" Click="MenuUnhide_Click"/>
                             <Separator/>
                             <MenuItem x:Name="MenuDelete" Header="Delete from vault…" InputGestureText="Del" Click="MenuDelete_Click"/>
@@ -103,7 +130,7 @@
                     </ListBox.ContextMenu>
                 </ListBox>
 
-                <StackPanel x:Name="EmptyState" Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Center"
+                <StackPanel x:Name="EmptyState" Grid.Row="2" HorizontalAlignment="Center" VerticalAlignment="Center"
                             Visibility="Collapsed" MaxWidth="420">
                     <TextBlock x:Name="EmptyGlyph" Text="&#xE72E;" FontFamily="{StaticResource IconFont}" FontSize="44"
                                Foreground="{DynamicResource MutedBrush}" HorizontalAlignment="Center"/>
@@ -131,6 +158,7 @@
         <!-- Full-window viewers, stacked: image viewer < player (GIFs from the viewer play on top) -->
         <ui:ImageViewer x:Name="ImageView" Grid.RowSpan="3" Visibility="Collapsed"/>
         <ui:DocumentView x:Name="DocView" Grid.RowSpan="3" Visibility="Collapsed"/>
-        <ui:PlayerView x:Name="Player" Grid.RowSpan="3" Visibility="Collapsed"/>
+        <ui:MultiView x:Name="Multi" Grid.RowSpan="3" Visibility="Collapsed"/>
+                <ui:PlayerView x:Name="Player" Grid.RowSpan="3" Visibility="Collapsed"/>
     </Grid>
 </Window>

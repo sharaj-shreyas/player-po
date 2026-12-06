@@ -54,6 +54,11 @@ UI/
   ThemeManager.cs            built-in + custom JSON themes, live switching
   ThemesDialog.cs            theme picker with previews
   ImageViewer.xaml(.cs)      image viewer: navigate, zoom, pan, rotate, slideshow
+  MultiView.xaml(.cs)        several videos at once in tiled layouts
+  LibraryPickerDialog.cs     pick items with tick boxes (private space, multi-view)
+  SecretCode.cs / SecretCodeDialog.cs   key sequence that opens the private space
+  Corners.cs                 corner radius clamped to half the height (clean pills)
+  AnyTrueToVisibility.cs     shows card tick boxes on hover / selection / select mode
   DocumentView.xaml(.cs)     PDF viewer (virtualized pages, zoom) and text viewer
   PdfPageItem.cs             one PDF page: size, zoom, bitmap rendered only while on screen
 Themes/Colors.xaml           default colour palette (replaced at runtime by the chosen theme)
@@ -117,8 +122,10 @@ Word, Excel and PowerPoint files offer "Export original", since Windows has no o
 ## Library
 
 - Sidebar: All items, Continue watching, Collections, Playlists (and the private space when unlocked).
-- Sort by name, date added, size or type. Ctrl/Shift-click to select several cards, then right-click for
-  bulk export (to a folder), delete, add to collection/playlist, regenerate thumbnails.
+- Sort by name, date added, size or type.
+- Selecting several: tick the round box on a card (shows on hover), press Select to show every box, or
+  Ctrl/Shift-click. A selection bar appears with Play together, Add to collection / playlist, Export,
+  Delete, Select all and Done. Right-click works on the whole selection too.
 - Importing while a collection or playlist is open adds the new files to it.
 - Collections, playlists and the private space are stored scrambled in `Vault\library.idx`.
 
@@ -138,6 +145,14 @@ Miranda (broadsheet on parchment, serif, near-square corners), Flying Papers (ri
 yellow, pill controls) and Hungry Tiger (turmeric gold on rust, pill controls). A theme sets colours,
 UI and display fonts, and card / control corner radius. Custom themes: .json files in a `Themes` folder
 next to PlayerPo.exe (⋯ → Themes → Open themes folder creates an example).
+
+## Multi-view (several videos at once)
+
+Tick 2-9 videos → Play together. Each video gets a tile with its own mpv instance. Layouts: Grid,
+Side by side, Stacked, Focus (active big, others in a column). Click a tile's title bar (or 1-9, Tab)
+to make it active: it has the sound and the seek bar / volume act on it. Pause all (P), Sync to active
+(S), Hear all (H), cycle layouts (L), add a video (A / + Add video), close the active tile (Delete),
+Space / arrows for the active tile, F fullscreen, Esc back.
 
 ## Image viewer
 

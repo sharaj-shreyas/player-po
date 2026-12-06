@@ -1,0 +1,87 @@
+<UserControl x:Class="PlayerPo.UI.MultiView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Background="Black" Foreground="{DynamicResource TextBrush}">
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <!-- Header: back, title, layouts, add -->
+        <Border x:Name="Header" Grid.Row="0" Background="{DynamicResource SurfaceBrush}" Padding="10,8"
+                BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,0,1">
+            <DockPanel>
+                <Button DockPanel.Dock="Left" Style="{StaticResource IconButton}" Content="&#xE72B;"
+                        ToolTip="Back to library (Esc)" Click="Back_Click"/>
+
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                    <RadioButton x:Name="LayoutGrid" Style="{StaticResource ChipStyle}" GroupName="MultiLayout" Content="Grid"
+                                 Tag="Grid" IsChecked="True" Checked="Layout_Checked" ToolTip="Even grid (L cycles layouts)"/>
+                    <RadioButton x:Name="LayoutColumns" Style="{StaticResource ChipStyle}" GroupName="MultiLayout" Content="Side by side"
+                                 Tag="Columns" Checked="Layout_Checked"/>
+                    <RadioButton x:Name="LayoutRows" Style="{StaticResource ChipStyle}" GroupName="MultiLayout" Content="Stacked"
+                                 Tag="Rows" Checked="Layout_Checked"/>
+                    <RadioButton x:Name="LayoutFocus" Style="{StaticResource ChipStyle}" GroupName="MultiLayout" Content="Focus"
+                                 Tag="Focus" Checked="Layout_Checked" ToolTip="Active video big, the rest in a column"/>
+                    <Button x:Name="AddButton" Style="{StaticResource PillButton}" Content="+ Add video" Margin="8,0,0,0"
+                            VerticalAlignment="Center" Click="Add_Click"/>
+                </StackPanel>
+
+                <TextBlock x:Name="TitleText" FontSize="15" FontWeight="SemiBold" Margin="8,0"
+                           FontFamily="{DynamicResource DisplayFont}" VerticalAlignment="Center"/>
+            </DockPanel>
+        </Border>
+
+        <!-- Tiles are created in code: each is a small header bar plus an mpv video surface -->
+        <Grid x:Name="TileGrid" Grid.Row="1" Background="Black"/>
+
+        <!-- Controls: everything acts on the active tile (the one with sound) unless it says "all" -->
+        <Border x:Name="Controls" Grid.Row="2" Background="{DynamicResource SurfaceBrush}" Padding="14,8"
+                BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,1,0,0">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button x:Name="PlayAllButton" Style="{StaticResource PillButton}" Content="Pause all" Margin="0,0,6,0"
+                            Click="PlayAll_Click" ToolTip="Play / pause every video (P)"/>
+                    <Button Style="{StaticResource PillButton}" Content="Sync to active" Margin="0,0,6,0"
+                            Click="Sync_Click" ToolTip="Jump every video to the active one's time (S)"/>
+                    <Button x:Name="HearAllButton" Style="{StaticResource PillButton}" Content="Hear all" Margin="0,0,6,0"
+                            Click="HearAll_Click" ToolTip="Sound from every video, or only the active one (H)"/>
+                </StackPanel>
+
+                <Grid Grid.Column="1" Margin="12,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <Button x:Name="PlayPauseButton" Style="{StaticResource IconButton}" Content="&#xE769;"
+                            ToolTip="Play / pause active (Space)" Click="PlayPause_Click"/>
+                    <TextBlock x:Name="PositionText" Grid.Column="1" Text="0:00" Width="56" FontSize="12" Margin="6,0,0,0"
+                               Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center"/>
+                    <Slider x:Name="SeekSlider" Grid.Column="2" Style="{StaticResource MediaSlider}" Minimum="0" Maximum="1"
+                            Margin="6,0" ValueChanged="Seek_ValueChanged"
+                            Thumb.DragStarted="Seek_DragStarted" Thumb.DragCompleted="Seek_DragCompleted"/>
+                    <TextBlock x:Name="DurationText" Grid.Column="3" Text="0:00" Width="56" FontSize="12" TextAlignment="Right"
+                               Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center"/>
+                </Grid>
+
+                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="&#xE767;" FontFamily="{StaticResource IconFont}" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                    <Slider x:Name="VolumeSlider" Style="{StaticResource MediaSlider}" Width="100" Minimum="0" Maximum="150" Value="100"
+                            VerticalAlignment="Center" ValueChanged="Volume_ValueChanged" ToolTip="Volume of the active video"/>
+                    <Button x:Name="FullscreenButton" Style="{StaticResource IconButton}" Content="&#xE740;" Margin="8,0,0,0"
+                            ToolTip="Fullscreen (F)" Click="Fullscreen_Click"/>
+                </StackPanel>
+            </Grid>
+        </Border>
+    </Grid>
+</UserControl>
