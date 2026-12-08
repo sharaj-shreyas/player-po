@@ -92,6 +92,8 @@ public partial class PlayerView : UserControl
 
     public bool IsFlyoutOpen => Flyout.IsOpen;
 
+    public void CloseFlyout() => Flyout.IsOpen = false;
+
     public bool IsFullscreen
     {
         get => _isFullscreen;

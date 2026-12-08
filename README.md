@@ -241,10 +241,20 @@ A hidden section of the library behind a **secret key sequence** and a **PIN**.
 - **Move out of private:** in the right-click menu and the selection bar.
 - **Secret code:** record your own sequence of 4 to 16 keys (letters, numbers, arrow keys), or go back to the default.
 - **Change PIN**
+- **Panic key:** choose the key (default **F12**), turn it on or off, and choose whether it also minimizes the app. See below.
 - **Lock:** also locks by typing the code again, or by closing the app.
 - Importing while the private space is open puts the new files straight into it.
 
 **Wrong PINs:** after 3 wrong tries, the code does nothing for 60 seconds.
+
+**Panic key** (default **F12**). One press, from anywhere in Player Po, including the player, multi-view, viewers and open dialogs:
+
+1. Stops all playback (resume points are kept) and closes every viewer, dialog and panel.
+2. Locks the private space.
+3. Clears the search and selection, leaves fullscreen and shows All items.
+4. Minimizes the window (optional).
+
+Allowed keys are ones that don't type anything: F1-F12, ` (backtick), Pause, Scroll Lock, Insert and the Menu key. On laptops, F-keys may need the Fn key. The setting is stored scrambled in `library.idx`, not in the plain settings file. A Windows message box (such as a delete confirmation) blocks the panic key until it's closed.
 
 See [Privacy and security model](#privacy-and-security-model) for exactly what this does and doesn't protect.
 
@@ -280,6 +290,7 @@ A theme sets colours, the interface and heading fonts, and the corner shape of c
 | Ctrl+A | Select all |
 | Ctrl / Shift + click | Add to selection / select a range |
 | *Secret code* (default ↑↑↓↓←→←→BA) | Open / lock the private space |
+| *Panic key* (default F12) | Works on every screen: stop everything, lock, back to All items, minimize |
 
 ### Player
 
@@ -346,7 +357,7 @@ Everything sits next to the exe. Nothing goes to AppData, the registry or temp f
 | Path | Contents |
 |---|---|
 | `Vault\*.protienpo` | Your imported media, one file each, with random names |
-| `Vault\library.idx` | Collections, playlists, the list of private items, the PIN hash and the secret code hash (scrambled) |
+| `Vault\library.idx` | Collections, playlists, the list of private items, the PIN hash, the secret code hash and the panic key setting (scrambled) |
 | `PlayerPo.settings.json` | Theme, volume, equalizer, subtitle size, sort order, resume points and last-played times (keyed by vault ID, never by title) |
 | `Themes\*.json` | Your custom themes (optional) |
 
@@ -495,6 +506,7 @@ UI/
   PinDialog.cs                PIN prompt / setup
   SecretCode.cs               key-sequence detector
   SecretCodeDialog.cs         record a new secret code
+  PanicKeyDialog.cs           choose the panic key and options
 
 Themes/
   Colors.xaml                 default palette, fonts and radii (replaced by the active theme)
@@ -584,7 +596,6 @@ native/libmpv-2.dll           not in git; see "Get libmpv"
 Ideas being considered, roughly in priority order:
 
 - **Real encryption** for the private space (AES with a key made from the PIN, still streaming and seekable)
-- **Panic key:** instantly pause, mute, lock and hide
 - **Block screenshots and screen sharing** of the window; hide taskbar and Alt+Tab previews
 - **Seek bar frame preview** on hover
 - Favourites, tags, star ratings and smart collections

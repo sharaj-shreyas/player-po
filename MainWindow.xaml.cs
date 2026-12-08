@@ -43,6 +43,10 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+
+        // The panic key must work in every window of the app: dialogs, the video overlay, pickers.
+        EventManager.RegisterClassHandler(typeof(Window), Keyboard.PreviewKeyDownEvent,
+            new KeyEventHandler(AnyWindow_PreviewKeyDown), handledEventsToo: true);
         _index = LibraryIndex.Load(_vault.Root);
 
         _view = (ListCollectionView)CollectionViewSource.GetDefaultView(_items);
@@ -414,6 +418,7 @@ public partial class MainWindow : Window
             AddViewAction("Add from library…", AddFromLibraryToPrivate);
             AddViewAction("Secret code", ChangeSecretCode);
             AddViewAction("Change PIN", ChangePin);
+            AddViewAction("Panic key", ChangePanicKey);
             AddViewAction("Lock", LockPrivateSpace);
         }
     }
@@ -619,6 +624,85 @@ public partial class MainWindow : Window
         _index.SetPin(dialog.Pin);
         SaveIndex();
         SetStatus("PIN changed.");
+    }
+
+    // ---------- Panic key ----------
+
+    private Key PanicKey => Enum.TryParse(_index.PanicKey, out Key key) ? key : Key.F12;
+
+    private void AnyWindow_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (!_index.PanicEnabled || sender is PanicKeyDialog) return; // choosing a key isn't panicking
+        Key key = e.Key == Key.System ? e.SystemKey : e.Key;
+        if (key != PanicKey || e.IsRepeat) return;
+
+        e.Handled = true;
+        Panic();
+    }
+
+    /// <summary>
+    /// Instantly hide everything: stop all playback, close every viewer and dialog, lock the private space,
+    /// clear search and selection, show All items, and (optionally) minimize.
+    /// </summary>
+    private void Panic()
+    {
+        // Dialogs and pickers first (closing a modal dialog just returns "cancelled" to whoever opened it).
+        foreach (Window window in Application.Current.Windows.Cast<Window>().ToList())
+        {
+            if (ReferenceEquals(window, this) || window is VideoOverlay) continue;
+            try { window.Close(); } catch { /* already closing */ }
+        }
+        Player.CloseFlyout();
+
+        if (Multi.Visibility == Visibility.Visible)
+        {
+            Multi.CloseAll();
+            Multi.Visibility = Visibility.Collapsed;
+        }
+        if (Player.Visibility == Visibility.Visible)
+        {
+            Player.IsFullscreen = false;
+            Player.Stop();
+            Player.Visibility = Visibility.Collapsed;
+            _nowPlaying = null;
+        }
+        if (ImageView.Visibility == Visibility.Visible)
+        {
+            ImageView.Close();
+            ImageView.Visibility = Visibility.Collapsed;
+        }
+        if (DocView.Visibility == Visibility.Visible)
+        {
+            DocView.Close();
+            DocView.Visibility = Visibility.Collapsed;
+        }
+        SetFullscreen(false);
+
+        _unlocked = false;
+        _secret.Reset();
+        SetSelectMode(false);
+        SearchBox.Text = "";
+        SetView(LibraryViewKind.All, null);
+        if (_view.Count > 0) Library.ScrollIntoView(_view.GetItemAt(0));
+        SetStatus("");
+        _settings.Save();
+
+        if (_index.PanicMinimize) WindowState = WindowState.Minimized;
+        else Library.Focus();
+    }
+
+    private void ChangePanicKey()
+    {
+        var dialog = new PanicKeyDialog(this, _index.PanicEnabled, PanicKey, _index.PanicMinimize);
+        if (dialog.ShowDialog() != true) return;
+
+        _index.PanicEnabled = dialog.PanicEnabled;
+        _index.PanicKey = dialog.PanicKey.ToString();
+        _index.PanicMinimize = dialog.Minimize;
+        SaveIndex();
+        SetStatus(dialog.PanicEnabled
+            ? $"Panic key: {PanicKeyDialog.Name(dialog.PanicKey)}{(dialog.Minimize ? " (also minimizes)" : "")}."
+            : "Panic key turned off.");
     }
 
     private void LockPrivateSpace()

@@ -36,6 +36,12 @@ public sealed class LibraryIndex
     public string? CodeHash { get; set; }
     public int CodeLength { get; set; }
 
+    // Panic key (kept here, scrambled, rather than in the plain settings file)
+    public bool PanicEnabled { get; set; } = true;
+    /// <summary>A System.Windows.Input.Key name, e.g. "F12".</summary>
+    public string PanicKey { get; set; } = "F12";
+    public bool PanicMinimize { get; set; } = true;
+
     public static LibraryIndex Load(string vaultRoot)
     {
         string path = Path.Combine(vaultRoot, FileName);
