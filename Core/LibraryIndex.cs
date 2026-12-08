@@ -29,6 +29,10 @@ public sealed class LibraryIndex
     public List<ItemList> Playlists { get; set; } = new();
     /// <summary>Vault ids in the private space.</summary>
     public HashSet<string> Hidden { get; set; } = new();
+    /// <summary>Vault ids marked as favourites.</summary>
+    public HashSet<string> Favorites { get; set; } = new();
+    /// <summary>Content fingerprint per vault id (see Fingerprint.cs), for duplicate detection on import.</summary>
+    public Dictionary<string, string> Fingerprints { get; set; } = new();
     public string? PinSalt { get; set; }
     public string? PinHash { get; set; }
     /// <summary>Custom secret key sequence, stored only as a salted hash plus its length.</summary>
@@ -66,6 +70,8 @@ public sealed class LibraryIndex
         index.Collections ??= new();
         index.Playlists ??= new();
         index.Hidden ??= new();
+        index.Favorites ??= new();
+        index.Fingerprints ??= new();
         return index;
     }
 
@@ -101,6 +107,8 @@ public sealed class LibraryIndex
     {
         foreach (var list in Collections.Concat(Playlists)) list.Items.RemoveAll(i => i == id);
         Hidden.Remove(id);
+        Favorites.Remove(id);
+        Fingerprints.Remove(id);
     }
 
     // ---------- PIN for the private space ----------

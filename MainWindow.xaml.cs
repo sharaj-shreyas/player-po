@@ -12,7 +12,7 @@ using PlayerPo.UI;
 
 namespace PlayerPo;
 
-public enum LibraryViewKind { All, Continue, Collection, Playlist, Private }
+public enum LibraryViewKind { All, Continue, Favorites, Collection, Playlist, Private }
 
 public partial class MainWindow : Window
 {
@@ -94,6 +94,7 @@ public partial class MainWindow : Window
         foreach (var item in items)
         {
             item.UpdateProgress(_settings);
+            Track(item);
             _items.Add(item);
         }
 
@@ -101,6 +102,8 @@ public partial class MainWindow : Window
         var ids = new HashSet<string>(_items.Select(i => i.Id));
         foreach (var list in _index.Collections.Concat(_index.Playlists)) list.Items.RemoveAll(id => !ids.Contains(id));
         _index.Hidden.RemoveWhere(id => !ids.Contains(id));
+        _index.Favorites.RemoveWhere(id => !ids.Contains(id));
+        foreach (string gone in _index.Fingerprints.Keys.Where(id => !ids.Contains(id)).ToList()) _index.Fingerprints.Remove(gone);
 
         SetView(LibraryViewKind.All, null);
         int visible = _items.Count(i => !_index.Hidden.Contains(i.Id));
@@ -124,6 +127,7 @@ public partial class MainWindow : Window
         switch (_viewKind)
         {
             case LibraryViewKind.Continue when !_settings.Positions.ContainsKey(item.Id):
+            case LibraryViewKind.Favorites when !item.IsFavorite:
             case LibraryViewKind.Collection or LibraryViewKind.Playlist when !_viewSet.Contains(item.Id):
                 return false;
         }
@@ -220,6 +224,7 @@ public partial class MainWindow : Window
                 ? ("", "Nothing matches", "Try a different filter or search.")
                 : _viewKind switch
                 {
+                    LibraryViewKind.Favorites => ("\uE734", "No favourites yet", "Click the star on a card (or press S) to add it here."),
                     LibraryViewKind.Continue => ("", "Nothing in progress", "Videos and audio you stop partway through show up here."),
                     LibraryViewKind.Collection => ("", "This collection is empty", "Right-click items in your library and choose Add to collection."),
                     LibraryViewKind.Playlist => ("", "This playlist is empty", "Right-click items in your library and choose Add to playlist."),
@@ -293,6 +298,9 @@ public partial class MainWindow : Window
         AddNav("", "All items", LibraryViewKind.All, null, _items.Count(i => !_index.Hidden.Contains(i.Id)));
         AddNav("", "Continue watching", LibraryViewKind.Continue, null,
             _items.Count(i => _settings.Positions.ContainsKey(i.Id) && !_index.Hidden.Contains(i.Id)));
+
+        AddNav("\uE734", "Favourites", LibraryViewKind.Favorites, null,
+            _items.Count(i => i.IsFavorite && !_index.Hidden.Contains(i.Id)));
 
         AddSidebarHeader("COLLECTIONS", NewCollection);
         foreach (var collection in _index.Collections.OrderBy(c => c.Name, StringComparer.CurrentCultureIgnoreCase))
@@ -400,12 +408,13 @@ public partial class MainWindow : Window
         ViewTitle.Text = _viewKind switch
         {
             LibraryViewKind.Continue => "Continue watching",
+            LibraryViewKind.Favorites => "Favourites",
             LibraryViewKind.Collection or LibraryViewKind.Playlist => _viewName ?? "",
             LibraryViewKind.Private => "Private space",
             _ => "All items",
         };
 
-        if (_viewKind is LibraryViewKind.Playlist or LibraryViewKind.Collection or LibraryViewKind.Continue or LibraryViewKind.Private)
+        if (_viewKind is LibraryViewKind.Playlist or LibraryViewKind.Collection or LibraryViewKind.Continue or LibraryViewKind.Favorites or LibraryViewKind.Private)
             AddViewAction("Play all", PlayAll);
         if (_viewKind is LibraryViewKind.Playlist or LibraryViewKind.Collection && _viewName is { } name)
         {
@@ -918,7 +927,27 @@ public partial class MainWindow : Window
             : null;
         bool intoPrivate = _viewKind == LibraryViewKind.Private && _unlocked;
 
-        int imported = 0, failed = 0;
+        // Fingerprints of what's already in the vault (old items get one the first time it's needed).
+        var known = new Dictionary<string, string>(); // fingerprint -> title
+        foreach (var existing in _items)
+            if (_index.Fingerprints.TryGetValue(existing.Id, out string? fp)) known.TryAdd(fp, existing.Title);
+        var unfingerprinted = _items.Where(i => !_index.Fingerprints.ContainsKey(i.Id)).ToList();
+        if (unfingerprinted.Count > 0)
+        {
+            SetStatus($"Checking {unfingerprinted.Count} existing item(s) for duplicates…");
+            var computed = await Task.Run(() => unfingerprinted
+                .Select(i => (Item: i, Fp: TryFingerprint(() => Fingerprint.OfVaultFile(i.Source))))
+                .ToList());
+            foreach (var (existing, fp) in computed)
+            {
+                if (fp is null) continue;
+                _index.Fingerprints[existing.Id] = fp;
+                known.TryAdd(fp, existing.Title);
+            }
+        }
+
+        int imported = 0, failed = 0, duplicates = 0;
+        string? lastDuplicate = null;
         for (int i = 0; i < files.Count; i++)
         {
             string path = files[i];
@@ -928,8 +957,22 @@ public partial class MainWindow : Window
 
             try
             {
+                string? fingerprint = await Task.Run(() => TryFingerprint(() => Fingerprint.OfFile(path)));
+                if (fingerprint is not null && known.TryGetValue(fingerprint, out string? sameAs))
+                {
+                    duplicates++;
+                    lastDuplicate = $"{Path.GetFileName(path)} is already in the vault as \"{sameAs}\"";
+                    continue;
+                }
+
                 // Heavy work (thumbnail + scrambling) stays off the UI thread.
                 var item = await Task.Run(async () => new LibraryItem(await _vault.ImportAsync(path, progress)));
+                if (fingerprint is not null)
+                {
+                    _index.Fingerprints[item.Id] = fingerprint;
+                    known[fingerprint] = item.Title;
+                }
+                Track(item);
                 targetList?.Items.Add(item.Id);
                 if (targetList is not null) _viewSet.Add(item.Id);
                 if (targetList is not null) _viewOrder[item.Id] = targetList.Items.Count - 1;
@@ -945,7 +988,7 @@ public partial class MainWindow : Window
             }
         }
 
-        if (targetList is not null || intoPrivate) SaveIndex();
+        SaveIndex();
         RebuildSidebar();
 
         _importing = false;
@@ -954,8 +997,11 @@ public partial class MainWindow : Window
 
         var summary = $"Imported {imported} file{(imported == 1 ? "" : "s")}";
         if (failed > 0) summary += $", {failed} failed";
+        if (duplicates > 0) summary += $", {duplicates} skipped as duplicate{(duplicates == 1 ? "" : "s")}";
         if (skipped > 0) summary += $", {skipped} skipped (unsupported)";
-        SetStatus(summary + ". Originals were left untouched.");
+        summary += ". Originals were left untouched.";
+        if (duplicates == 1 && lastDuplicate is not null) summary += $" ({lastDuplicate})";
+        SetStatus(summary);
     }
 
     // =====================================================================
@@ -1144,6 +1190,10 @@ public partial class MainWindow : Window
                 _ = RenameAsync(item);
                 e.Handled = true;
                 break;
+            case Key.S when Keyboard.Modifiers == ModifierKeys.None:
+                ToggleFavorites(SelectedItems());
+                e.Handled = true;
+                break;
             case Key.Delete:
                 DeleteItems(SelectedItems());
                 e.Handled = true;
@@ -1202,6 +1252,7 @@ public partial class MainWindow : Window
         MenuMoveUp.Visibility = Show(inPlaylist && single);
         MenuMoveDown.Visibility = Show(inPlaylist && single);
         MenuForget.Visibility = Show(_viewKind == LibraryViewKind.Continue);
+        MenuFavorite.Header = selected.All(i => i.IsFavorite) ? "Remove from favourites" : "Add to favourites";
         MenuPlayTogether.Visibility = Show(selected.Count(i => i.Kind == MediaKind.Video) >= 2);
         MenuUnhide.Visibility = Show(_viewKind == LibraryViewKind.Private);
     }
@@ -1446,6 +1497,7 @@ public partial class MainWindow : Window
         int index = _items.IndexOf(oldItem);
         if (index < 0) return;
         newItem.UpdateProgress(_settings);
+        Track(newItem);
         _items[index] = newItem;
         if (ReferenceEquals(_nowPlaying, oldItem)) _nowPlaying = newItem;
         Library.SelectedItem = newItem;
@@ -1473,6 +1525,39 @@ public partial class MainWindow : Window
             ImportButton.IsEnabled = true;
             ImportProgress.Visibility = Visibility.Collapsed;
         }
+    }
+
+    private static string? TryFingerprint(Func<string> compute)
+    {
+        try { return compute(); }
+        catch { return null; } // unreadable file: import it anyway, just without the duplicate check
+    }
+
+    // ---------- Favourites ----------
+
+    /// <summary>Sets an item's star from the index and saves whenever the star is clicked.</summary>
+    private void Track(LibraryItem item)
+    {
+        item.IsFavorite = _index.Favorites.Contains(item.Id);
+        item.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName != nameof(LibraryItem.IsFavorite)) return;
+            bool changed = item.IsFavorite ? _index.Favorites.Add(item.Id) : _index.Favorites.Remove(item.Id);
+            if (!changed) return;
+            SaveIndex();
+            RebuildSidebar();
+            if (_viewKind == LibraryViewKind.Favorites) RefreshView();
+        };
+    }
+
+    private void MenuFavorite_Click(object sender, RoutedEventArgs e) => ToggleFavorites(SelectedItems());
+
+    private void ToggleFavorites(List<LibraryItem> items)
+    {
+        if (items.Count == 0) return;
+        bool makeFavorite = !items.All(i => i.IsFavorite);
+        foreach (var item in items) item.IsFavorite = makeFavorite;
+        SetStatus(makeFavorite ? $"Added {Describe(items)} to favourites." : $"Removed {Describe(items)} from favourites.");
     }
 
     private void SetStatus(string text) => StatusText.Text = text;

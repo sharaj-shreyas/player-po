@@ -7,6 +7,33 @@
     <BooleanToVisibilityConverter x:Key="BoolToVisibility"/>
     <ui:AnyTrueToVisibility x:Key="AnyTrueToVisibility"/>
 
+    <!-- Favourite star on library cards -->
+    <Style x:Key="CardStar" TargetType="ToggleButton">
+        <Setter Property="Focusable" Value="False"/>
+        <Setter Property="Cursor" Value="Hand"/>
+        <Setter Property="ToolTip" Value="Favourite"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ToggleButton">
+                    <Grid Width="26" Height="26">
+                        <Ellipse x:Name="Circle" Fill="#8C000000"/>
+                        <TextBlock x:Name="Star" Text="&#xE734;" FontFamily="{DynamicResource IconFont}" FontSize="13"
+                                   Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    </Grid>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Circle" Property="Fill" Value="#B3000000"/>
+                        </Trigger>
+                        <Trigger Property="IsChecked" Value="True">
+                            <Setter TargetName="Star" Property="Text" Value="&#xE735;"/>
+                            <Setter TargetName="Star" Property="Foreground" Value="#FFD54F"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
     <!-- Round tick box on library cards -->
     <Style x:Key="CardCheck" TargetType="CheckBox">
         <Setter Property="Focusable" Value="False"/>
@@ -400,6 +427,16 @@
                             Margin="8" HorizontalAlignment="Left" VerticalAlignment="Bottom">
                         <TextBlock Text="{Binding KindLabel}" FontSize="10" FontWeight="SemiBold" Foreground="White"/>
                     </Border>
+                    <!-- Favourite star: shown on hover, always shown when starred -->
+                    <ToggleButton Style="{StaticResource CardStar}" Margin="8" HorizontalAlignment="Right" VerticalAlignment="Top"
+                                  IsChecked="{Binding IsFavorite, Mode=TwoWay}">
+                        <ToggleButton.Visibility>
+                            <MultiBinding Converter="{StaticResource AnyTrueToVisibility}">
+                                <Binding Path="IsMouseOver" RelativeSource="{RelativeSource AncestorType=ListBoxItem}"/>
+                                <Binding Path="IsFavorite"/>
+                            </MultiBinding>
+                        </ToggleButton.Visibility>
+                    </ToggleButton>
                     <!-- Tick box: click to add / remove this card from the selection without losing the others -->
                     <CheckBox Style="{StaticResource CardCheck}" Margin="8" HorizontalAlignment="Left" VerticalAlignment="Top"
                               IsChecked="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=ListBoxItem}, Mode=TwoWay}">

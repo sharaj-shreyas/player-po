@@ -11,6 +11,19 @@ public sealed class LibraryItem : INotifyPropertyChanged
     public const double CardWidth = 248;
 
     private double _progress;
+    private bool _isFavorite;
+
+    /// <summary>Bound two-way to the star on the card; the main window saves changes.</summary>
+    public bool IsFavorite
+    {
+        get => _isFavorite;
+        set
+        {
+            if (_isFavorite == value) return;
+            _isFavorite = value;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsFavorite)));
+        }
+    }
 
     public LibraryItem(ProtienpoFile source)
     {

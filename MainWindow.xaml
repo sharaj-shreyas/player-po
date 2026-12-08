@@ -96,6 +96,7 @@
                         <WrapPanel VerticalAlignment="Center">
                             <Button x:Name="BarPlayTogether" Style="{StaticResource AccentButton}" Content="Play together"
                                     Margin="0,0,6,0" Click="BarPlayTogether_Click" ToolTip="Watch the ticked videos side by side"/>
+                            <Button x:Name="BarFavorite" Style="{StaticResource PillButton}" Content="★ Favourite" Margin="0,0,6,0" Click="MenuFavorite_Click"/>
                             <Button Style="{StaticResource PillButton}" Content="Add to collection" Margin="0,0,6,0" Click="MenuAddCollection_Click"/>
                             <Button Style="{StaticResource PillButton}" Content="Add to playlist" Margin="0,0,6,0" Click="MenuAddPlaylist_Click"/>
                             <Button x:Name="BarUnhide" Style="{StaticResource PillButton}" Content="Move out of private" Margin="0,0,6,0" Click="MenuUnhide_Click"/>
@@ -122,6 +123,7 @@
                             <MenuItem x:Name="MenuRemovePlaylist" Header="Remove from this playlist" Click="MenuRemovePlaylist_Click"/>
                             <MenuItem x:Name="MenuMoveUp" Header="Move up in playlist" Click="MenuMoveUp_Click"/>
                             <MenuItem x:Name="MenuMoveDown" Header="Move down in playlist" Click="MenuMoveDown_Click"/>
+                            <MenuItem x:Name="MenuFavorite" Header="Add to favourites" InputGestureText="S" Click="MenuFavorite_Click"/>
                             <MenuItem x:Name="MenuForget" Header="Remove from Continue watching" Click="MenuForget_Click"/>
                             <MenuItem x:Name="MenuUnhide" Header="Move out of private space" Click="MenuUnhide_Click"/>
                             <Separator/>
