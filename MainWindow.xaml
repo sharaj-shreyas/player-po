@@ -37,6 +37,12 @@
                         <ContextMenu>
                             <MenuItem Header="Themes…" Click="Themes_Click"/>
                             <Separator/>
+                            <MenuItem x:Name="MenuHoverPreview" Header="Hover previews: on" Click="HoverPreviewToggle_Click"/>
+                            <MenuItem Header="Keyboard shortcuts" InputGestureText="? / F1" Click="Shortcuts_Click"/>
+                            <Separator/>
+                            <MenuItem Header="Back up vault…" Click="Backup_Click"/>
+                            <MenuItem Header="Restore from backup…" Click="Restore_Click"/>
+                            <Separator/>
                             <MenuItem Header="Generate missing thumbnails" Click="GenerateThumbnails_Click"/>
                             <MenuItem Header="Open vault folder" Click="OpenVaultFolder_Click"/>
                         </ContextMenu>
@@ -107,7 +113,8 @@
                 </Border>
 
                 <!-- Library grid (tick boxes, or Ctrl / Shift click, to select several) -->
-                <ListBox x:Name="Library" Grid.Row="2" SelectionChanged="Library_SelectionChanged" Style="{StaticResource LibraryList}" SelectionMode="Extended"
+                <ListBox x:Name="Library" Grid.Row="2" SelectionChanged="Library_SelectionChanged"
+                         MouseMove="Library_MouseMove" MouseLeave="Library_MouseLeave" Style="{StaticResource LibraryList}" SelectionMode="Extended"
                          MouseDoubleClick="Library_MouseDoubleClick" ContextMenuOpening="Library_ContextMenuOpening">
                     <ListBox.ContextMenu>
                         <ContextMenu>

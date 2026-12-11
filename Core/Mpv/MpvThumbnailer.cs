@@ -102,6 +102,18 @@ public static unsafe class MpvThumbnailer
 
     private static byte[]? RenderJpeg(IntPtr ctx, IntPtr render, int maxWidth)
     {
+        BitmapSource? bitmap = RenderBitmap(ctx, render, maxWidth);
+        if (bitmap is null) return null;
+        var encoder = new JpegBitmapEncoder { QualityLevel = 82 };
+        encoder.Frames.Add(BitmapFrame.Create(bitmap));
+        using var output = new MemoryStream();
+        encoder.Save(output);
+        return output.ToArray();
+    }
+
+    /// <summary>Renders mpv's current video frame into a frozen bitmap (software renderer, in memory).</summary>
+    internal static BitmapSource? RenderBitmap(IntPtr ctx, IntPtr render, int maxWidth)
+    {
         long displayWidth = GetLong(ctx, "dwidth"), displayHeight = GetLong(ctx, "dheight");
         if (displayWidth <= 0 || displayHeight <= 0) return null;
 
@@ -136,16 +148,128 @@ public static unsafe class MpvThumbnailer
         // bgr0 has the same memory layout as WPF's Bgr32.
         var bitmap = BitmapSource.Create(width, height, 96, 96, PixelFormats.Bgr32, null, pixels, stride);
         bitmap.Freeze();
-        var encoder = new JpegBitmapEncoder { QualityLevel = 82 };
-        encoder.Frames.Add(BitmapFrame.Create(bitmap));
-        using var output = new MemoryStream();
-        encoder.Save(output);
-        return output.ToArray();
+        return bitmap;
+    }
+
+    /// <summary>
+    /// Creates a hidden, silent mpv with a software render context (frames go to memory, never a window).
+    /// Returns false (and frees everything) if libmpv is missing or refuses.
+    /// </summary>
+    internal static bool CreateOffscreen(out IntPtr ctx, out IntPtr render, bool paused)
+    {
+        render = IntPtr.Zero;
+        ctx = MpvNative.mpv_create();
+        if (ctx == IntPtr.Zero) return false;
+
+        foreach (var (name, value) in new[]
+                 {
+                     ("config", "no"), ("load-scripts", "no"), ("ytdl", "no"), ("terminal", "no"),
+                     ("vo", "libmpv"), ("ao", "null"), ("aid", "no"), ("sid", "no"), ("hwdec", "no"),
+                     ("hr-seek", "no"), ("keep-open", "yes"), ("sub-auto", "no"), ("cache-on-disk", "no"),
+                     ("audio-display", "no"), ("pause", paused ? "yes" : "no"),
+                 })
+            Set(ctx, name, value);
+
+        if (MpvNative.mpv_initialize(ctx) < 0)
+        {
+            MpvNative.mpv_terminate_destroy(ctx);
+            ctx = IntPtr.Zero;
+            return false;
+        }
+        ProtienpoProtocol.Register(ctx);
+
+        IntPtr apiType = Marshal.StringToCoTaskMemUTF8("sw");
+        try
+        {
+            MpvRenderParam* create = stackalloc MpvRenderParam[2];
+            create[0] = new MpvRenderParam(MpvRenderParamType.ApiType, apiType);
+            create[1] = default;
+            if (MpvNative.mpv_render_context_create(out render, ctx, create) < 0)
+            {
+                MpvNative.mpv_terminate_destroy(ctx);
+                ctx = IntPtr.Zero;
+                render = IntPtr.Zero;
+                return false;
+            }
+        }
+        finally
+        {
+            Marshal.FreeCoTaskMem(apiType);
+        }
+        return true;
+    }
+
+    /// <summary>
+    /// Several frames spread through a video (for hover previews), from one hidden mpv instance:
+    /// load once, then seek to each position and render. Fast keyframe seeks, all in memory.
+    /// </summary>
+    /// <param name="onFrame">Called (on this background thread) as each frame is ready, so previews can start early.</param>
+    public static List<BitmapSource> CaptureFrames(string url, IReadOnlyList<double> fractions, int width, CancellationToken ct,
+        Action<BitmapSource>? onFrame = null)
+    {
+        var frames = new List<BitmapSource>();
+        if (!CreateOffscreen(out IntPtr ctx, out IntPtr render, paused: true)) return frames;
+        try
+        {
+            Command(ctx, "loadfile", url);
+            if (!WaitFor(ctx, MpvEventId.FileLoaded, 5000, ct)) return frames;
+            if (GetString(ctx, "vid") is null or "no") return frames;
+            WaitFor(ctx, MpvEventId.PlaybackRestart, 2000, ct); // let the initial load settle first
+            MpvNative.mpv_render_context_update(render);
+
+            foreach (double fraction in fractions)
+            {
+                if (ct.IsCancellationRequested) break;
+                Command(ctx, "seek", (fraction * 100).ToString("0.##", System.Globalization.CultureInfo.InvariantCulture), "absolute-percent");
+                if (!WaitFor(ctx, MpvEventId.PlaybackRestart, 3000, ct)) continue;
+                if (WaitForFrame(render, 1500, ct) && RenderBitmap(ctx, render, width) is { } frame)
+                {
+                    frames.Add(frame);
+                    onFrame?.Invoke(frame);
+                }
+            }
+            return frames;
+        }
+        catch
+        {
+            return frames;
+        }
+        finally
+        {
+            MpvNative.mpv_render_context_free(render);
+            MpvNative.mpv_terminate_destroy(ctx);
+        }
+    }
+
+    /// <summary>Pumps mpv events until <paramref name="wanted"/> arrives. False on timeout, error or cancel.</summary>
+    internal static bool WaitFor(IntPtr ctx, MpvEventId wanted, int timeoutMs, CancellationToken ct = default)
+    {
+        var clock = Stopwatch.StartNew();
+        while (clock.ElapsedMilliseconds < timeoutMs && !ct.IsCancellationRequested)
+        {
+            var ev = (MpvEvent*)MpvNative.mpv_wait_event(ctx, 0.05);
+            if (ev->EventId == wanted) return true;
+            if (ev->EventId == MpvEventId.Shutdown) return false;
+            if (ev->EventId == MpvEventId.EndFile && ((MpvEventEndFile*)ev->Data)->Reason == 4) return false;
+        }
+        return false;
+    }
+
+    /// <summary>Waits until mpv has a new frame ready for the render context.</summary>
+    internal static bool WaitForFrame(IntPtr render, int timeoutMs, CancellationToken ct = default)
+    {
+        var clock = Stopwatch.StartNew();
+        while (clock.ElapsedMilliseconds < timeoutMs && !ct.IsCancellationRequested)
+        {
+            if ((MpvNative.mpv_render_context_update(render) & UpdateFrame) != 0) return true;
+            Thread.Sleep(10);
+        }
+        return false;
     }
 
     private static void Set(IntPtr ctx, string name, string value) => MpvNative.mpv_set_option_string(ctx, name, value);
 
-    private static string? GetString(IntPtr ctx, string name)
+    internal static string? GetString(IntPtr ctx, string name)
     {
         IntPtr value = MpvNative.mpv_get_property_string(ctx, name);
         if (value == IntPtr.Zero) return null;
@@ -156,7 +280,7 @@ public static unsafe class MpvThumbnailer
     private static long GetLong(IntPtr ctx, string name) =>
         long.TryParse(GetString(ctx, name), out long v) ? v : 0;
 
-    private static void Command(IntPtr ctx, params string[] args)
+    internal static void Command(IntPtr ctx, params string[] args)
     {
         var pointers = new IntPtr[args.Length + 1];
         try

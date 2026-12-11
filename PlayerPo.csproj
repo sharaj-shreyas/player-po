@@ -10,7 +10,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>PlayerPo</RootNamespace>
     <AssemblyName>PlayerPo</AssemblyName>
-    <Version>0.5.0</Version>
+    <Version>0.6.0</Version>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
 
     <!-- Portable, zero-dependency build: runs on a clean Windows 10/11 machine -->

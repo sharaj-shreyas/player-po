@@ -5,6 +5,8 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Data;
 using System.Windows.Input;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 using Microsoft.Win32;
 using PlayerPo.Core;
 using PlayerPo.Core.Mpv;
@@ -29,6 +31,17 @@ public partial class MainWindow : Window
     private bool _fullscreen;
     private bool _unlocked;
     private bool _selectMode;
+
+    // Hover previews
+    private static readonly double[] PreviewPoints = { 0.1, 0.25, 0.4, 0.55, 0.7, 0.85 };
+    private const int PreviewCacheSize = 40;
+    private readonly DispatcherTimer _hoverDelay = new() { Interval = TimeSpan.FromMilliseconds(600) };
+    private readonly DispatcherTimer _hoverCycle = new() { Interval = TimeSpan.FromMilliseconds(700) };
+    private readonly Dictionary<string, List<BitmapSource>> _previewCache = new();
+    private readonly LinkedList<string> _previewOrder = new(); // most recently used first
+    private LibraryItem? _hoverItem;
+    private CancellationTokenSource? _hoverCts;
+    private int _hoverFrame;
     private readonly SecretCode _secret = new();
     private int _failedPins;
     private DateTime _pinBlockedUntil = DateTime.MinValue;
@@ -78,6 +91,13 @@ public partial class MainWindow : Window
             Player.Shutdown();
             _settings.Save();
         };
+
+        _hoverDelay.Tick += (_, _) =>
+        {
+            _hoverDelay.Stop();
+            if (_hoverItem is { } item) _ = StartHoverPreviewAsync(item);
+        };
+        _hoverCycle.Tick += (_, _) => ShowNextPreviewFrame();
 
         Loaded += async (_, _) => await LoadLibraryAsync();
     }
@@ -165,6 +185,7 @@ public partial class MainWindow : Window
         RebuildViewHeader();
         RebuildSidebar();
         RefreshView();
+        if (_view.Count > 0) Library.ScrollIntoView(_view.GetItemAt(0)); // new view starts at the top
     }
 
     private void ApplySort()
@@ -641,12 +662,38 @@ public partial class MainWindow : Window
 
     private void AnyWindow_PreviewKeyDown(object sender, KeyEventArgs e)
     {
-        if (!_index.PanicEnabled || sender is PanicKeyDialog) return; // choosing a key isn't panicking
         Key key = e.Key == Key.System ? e.SystemKey : e.Key;
-        if (key != PanicKey || e.IsRepeat) return;
 
-        e.Handled = true;
-        Panic();
+        // Panic key (choosing a new one isn't panicking).
+        if (_index.PanicEnabled && sender is not PanicKeyDialog && key == PanicKey && !e.IsRepeat)
+        {
+            e.Handled = true;
+            Panic();
+            return;
+        }
+
+        // ? or F1: keyboard cheat sheet, from the main window or the fullscreen video overlay.
+        bool wantsHelp = key == Key.F1 || (key == Key.OemQuestion && Keyboard.Modifiers == ModifierKeys.Shift);
+        if (wantsHelp && sender is MainWindow or VideoOverlay && Keyboard.FocusedElement is not TextBox && !e.IsRepeat)
+        {
+            e.Handled = true;
+            ShowShortcuts();
+        }
+    }
+
+    private void Shortcuts_Click(object sender, RoutedEventArgs e) => ShowShortcuts();
+
+    private void ShowShortcuts()
+    {
+        if (Application.Current.Windows.OfType<ShortcutsDialog>().Any()) return;
+        string section =
+            Multi.Visibility == Visibility.Visible && Player.Visibility != Visibility.Visible ? ShortcutsDialog.Multi
+            : Player.Visibility == Visibility.Visible ? ShortcutsDialog.Player
+            : DocView.Visibility == Visibility.Visible ? ShortcutsDialog.Documents
+            : ImageView.Visibility == Visibility.Visible ? ShortcutsDialog.Images
+            : ShortcutsDialog.Library;
+        Player.CloseFlyout();
+        new ShortcutsDialog(this, section).ShowDialog();
     }
 
     /// <summary>
@@ -655,6 +702,8 @@ public partial class MainWindow : Window
     /// </summary>
     private void Panic()
     {
+        StopHoverPreview();
+        ClearPreviewCache();
         // Dialogs and pickers first (closing a modal dialog just returns "cancelled" to whoever opened it).
         foreach (Window window in Application.Current.Windows.Cast<Window>().ToList())
         {
@@ -716,6 +765,8 @@ public partial class MainWindow : Window
 
     private void LockPrivateSpace()
     {
+        StopHoverPreview();
+        ClearPreviewCache(); // private frames shouldn't linger in memory
         _unlocked = false;
         if (_nowPlaying is not null && _index.Hidden.Contains(_nowPlaying.Id)) ClosePlayer();
         if (ImageView.Visibility == Visibility.Visible && ImageView.Current is { } shown && _index.Hidden.Contains(shown.Id))
@@ -1017,6 +1068,7 @@ public partial class MainWindow : Window
 
     private void OpenItem(LibraryItem item)
     {
+        StopHoverPreview();
         switch (item.Kind)
         {
             case MediaKind.Image when item.Source.Extension == ".gif":
@@ -1420,6 +1472,7 @@ public partial class MainWindow : Window
     private void More_Click(object sender, RoutedEventArgs e)
     {
         if (MoreButton.ContextMenu is not { } menu) return;
+        MenuHoverPreview.Header = _settings.HoverPreviews ? "Hover previews: on" : "Hover previews: off";
         menu.PlacementTarget = MoreButton;
         menu.Placement = PlacementMode.Bottom;
         menu.IsOpen = true;
@@ -1437,7 +1490,7 @@ public partial class MainWindow : Window
 
     private async void GenerateThumbnails_Click(object sender, RoutedEventArgs e)
     {
-        var missing = _items.Where(i => i.Thumbnail is null && CanHaveThumbnail(i)
+        var missing = _items.Where(i => !i.HasThumbnail && CanHaveThumbnail(i)
                                         && (_unlocked || !_index.Hidden.Contains(i.Id))).ToList();
         if (missing.Count == 0)
         {
@@ -1558,6 +1611,195 @@ public partial class MainWindow : Window
         bool makeFavorite = !items.All(i => i.IsFavorite);
         foreach (var item in items) item.IsFavorite = makeFavorite;
         SetStatus(makeFavorite ? $"Added {Describe(items)} to favourites." : $"Removed {Describe(items)} from favourites.");
+    }
+
+    // ---------- Hover previews ----------
+
+    private void Library_MouseMove(object sender, MouseEventArgs e)
+    {
+        LibraryItem? item = e.OriginalSource is DependencyObject source
+            && ItemsControl.ContainerFromElement(Library, source) is ListBoxItem { Content: LibraryItem hovered }
+            ? hovered : null;
+        if (ReferenceEquals(item, _hoverItem)) return;
+
+        StopHoverPreview();
+        if (item is null || item.Kind != MediaKind.Video || !_settings.HoverPreviews) return;
+        _hoverItem = item;
+        _hoverDelay.Start(); // only preview if the pointer rests on the card for a moment
+    }
+
+    private void Library_MouseLeave(object sender, MouseEventArgs e) => StopHoverPreview();
+
+    private async Task StartHoverPreviewAsync(LibraryItem item)
+    {
+        if (_previewCache.TryGetValue(item.Id, out var cached) && cached.Count > 0)
+        {
+            TouchPreview(item.Id);
+            BeginPreviewCycle(item);
+            return;
+        }
+
+        _hoverCts?.Cancel();
+        var cts = new CancellationTokenSource();
+        _hoverCts = cts;
+        var frames = new List<BitmapSource>();
+        string url = ProtienpoProtocol.UrlFor(item.Source);
+
+        await Task.Run(() => MpvThumbnailer.CaptureFrames(url, PreviewPoints, 320, cts.Token, frame =>
+            Dispatcher.InvokeAsync(() =>
+            {
+                if (cts.IsCancellationRequested) return;
+                frames.Add(frame);
+                if (frames.Count == 1 && ReferenceEquals(_hoverItem, item)) BeginPreviewCycle(item, frames);
+            })));
+
+        if (cts.IsCancellationRequested || frames.Count == 0) return;
+        _previewCache[item.Id] = frames;
+        TouchPreview(item.Id);
+    }
+
+    private List<BitmapSource>? _cycleFrames;
+
+    private void BeginPreviewCycle(LibraryItem item, List<BitmapSource>? frames = null)
+    {
+        _cycleFrames = frames ?? _previewCache.GetValueOrDefault(item.Id);
+        if (_cycleFrames is null || _cycleFrames.Count == 0) return;
+        _hoverFrame = 0;
+        item.PreviewFrame = _cycleFrames[0];
+        _hoverCycle.Start();
+    }
+
+    private void ShowNextPreviewFrame()
+    {
+        if (_hoverItem is null || _cycleFrames is null || _cycleFrames.Count == 0)
+        {
+            _hoverCycle.Stop();
+            return;
+        }
+        _hoverFrame = (_hoverFrame + 1) % _cycleFrames.Count;
+        _hoverItem.PreviewFrame = _cycleFrames[_hoverFrame];
+    }
+
+    private void StopHoverPreview()
+    {
+        _hoverDelay.Stop();
+        _hoverCycle.Stop();
+        _hoverCts?.Cancel();
+        _hoverCts = null;
+        _cycleFrames = null;
+        if (_hoverItem is not null) _hoverItem.PreviewFrame = null;
+        _hoverItem = null;
+    }
+
+    private void TouchPreview(string id)
+    {
+        _previewOrder.Remove(id);
+        _previewOrder.AddFirst(id);
+        while (_previewOrder.Count > PreviewCacheSize)
+        {
+            _previewCache.Remove(_previewOrder.Last!.Value);
+            _previewOrder.RemoveLast();
+        }
+    }
+
+    private void ClearPreviewCache()
+    {
+        _previewCache.Clear();
+        _previewOrder.Clear();
+    }
+
+    private void HoverPreviewToggle_Click(object sender, RoutedEventArgs e)
+    {
+        _settings.HoverPreviews = !_settings.HoverPreviews;
+        _settings.Save();
+        if (!_settings.HoverPreviews)
+        {
+            StopHoverPreview();
+            ClearPreviewCache();
+        }
+        SetStatus(_settings.HoverPreviews ? "Hover previews on." : "Hover previews off.");
+    }
+
+    // ---------- Backup and restore ----------
+
+    private async void Backup_Click(object sender, RoutedEventArgs e)
+    {
+        if (_importing) return;
+        var dialog = new SaveFileDialog
+        {
+            Title = "Back up vault",
+            FileName = $"PlayerPo backup {DateTime.Now:yyyy-MM-dd}{VaultBackup.Extension}",
+            Filter = $"Player Po backup|*{VaultBackup.Extension}",
+        };
+        if (dialog.ShowDialog(this) != true) return;
+        string destination = dialog.FileName;
+        if (Path.GetDirectoryName(Path.GetFullPath(destination))!.StartsWith(Path.GetFullPath(_vault.Root), StringComparison.OrdinalIgnoreCase))
+        {
+            SetStatus("Choose a folder outside the vault for the backup.");
+            return;
+        }
+
+        _settings.Save();
+        SaveIndex();
+        await RunBusyAsync("Backing up the vault…", async () =>
+        {
+            ImportProgress.Value = 0;
+            ImportProgress.Visibility = Visibility.Visible;
+            var progress = new Progress<double>(v => ImportProgress.Value = v * 100);
+            var result = await Task.Run(() => VaultBackup.Create(_vault.Root, AppSettings.FilePath, destination, progress));
+            SetStatus($"Backed up {result.Items} item{(result.Items == 1 ? "" : "s")} ({LibraryItem.FormatSize(result.Bytes)}) to {destination}. Everything inside stays scrambled.");
+        });
+    }
+
+    private async void Restore_Click(object sender, RoutedEventArgs e)
+    {
+        if (_importing) return;
+        var dialog = new OpenFileDialog
+        {
+            Title = "Restore from backup",
+            Filter = $"Player Po backup|*{VaultBackup.Extension}|All files|*.*",
+        };
+        if (dialog.ShowDialog(this) != true) return;
+        string source = dialog.FileName;
+
+        await RunBusyAsync("Restoring from backup…", async () =>
+        {
+            ImportProgress.Value = 0;
+            ImportProgress.Visibility = Visibility.Visible;
+            var progress = new Progress<double>(v => ImportProgress.Value = v * 100);
+            var result = await Task.Run(() => VaultBackup.Restore(source, _vault.Root, progress));
+
+            // Merge collections, playlists, private / favourite marks and fingerprints.
+            if (result.IndexBytes is not null && LibraryIndex.FromBytes(result.IndexBytes) is { } restored)
+                _index.MergeFrom(restored);
+            SaveIndex();
+
+            // Resume points the current settings don't have yet.
+            if (result.SettingsJson is not null)
+            {
+                try
+                {
+                    var restoredSettings = System.Text.Json.JsonSerializer.Deserialize<AppSettings>(result.SettingsJson);
+                    if (restoredSettings is not null)
+                    {
+                        foreach (var (id, value) in restoredSettings.Positions ?? new()) _settings.Positions.TryAdd(id, value);
+                        foreach (var (id, value) in restoredSettings.Durations ?? new()) _settings.Durations.TryAdd(id, value);
+                        foreach (var (id, value) in restoredSettings.LastPlayed ?? new()) _settings.LastPlayed.TryAdd(id, value);
+                        _settings.Save();
+                    }
+                }
+                catch
+                {
+                    // Settings are a bonus; the media is what matters.
+                }
+            }
+
+            _items.Clear();
+            await LoadLibraryAsync();
+            SetStatus($"Restored {result.Added} item{(result.Added == 1 ? "" : "s")}"
+                      + (result.AlreadyThere > 0 ? $", {result.AlreadyThere} already in the vault" : "")
+                      + ". Nothing was overwritten.");
+        });
     }
 
     private void SetStatus(string text) => StatusText.Text = text;

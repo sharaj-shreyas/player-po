@@ -29,7 +29,6 @@ public sealed class LibraryItem : INotifyPropertyChanged
     {
         Source = source;
         Id = LibraryIndex.IdOf(source);
-        Thumbnail = CreateImage(source.Thumbnail);
         try { AddedUtc = File.GetCreationTimeUtc(source.FilePath); }
         catch { AddedUtc = DateTime.MinValue; }
     }
@@ -39,7 +38,39 @@ public sealed class LibraryItem : INotifyPropertyChanged
     public string Id { get; }
     public string Title => Source.Title;
     public MediaKind Kind => Source.Kind;
-    public ImageSource? Thumbnail { get; }
+    private WeakReference<ImageSource>? _thumbnail;
+
+    /// <summary>
+    /// Decoded only when a card actually shows it, at card size, and only weakly kept: cards that scroll
+    /// away let the picture be freed. The JPEG bytes stay in memory, so re-decoding is quick.
+    /// </summary>
+    public ImageSource? Thumbnail
+    {
+        get
+        {
+            if (!HasThumbnail) return null;
+            if (_thumbnail?.TryGetTarget(out ImageSource? cached) == true) return cached;
+            ImageSource? image = CreateImage(Source.Thumbnail);
+            if (image is not null) _thumbnail = new WeakReference<ImageSource>(image);
+            return image;
+        }
+    }
+
+    public bool HasThumbnail => Source.Thumbnail is { Length: > 0 };
+
+    private ImageSource? _previewFrame;
+
+    /// <summary>Hover preview: the frame currently shown over the thumbnail (null = show the thumbnail).</summary>
+    public ImageSource? PreviewFrame
+    {
+        get => _previewFrame;
+        set
+        {
+            if (ReferenceEquals(_previewFrame, value)) return;
+            _previewFrame = value;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(PreviewFrame)));
+        }
+    }
     public DateTime AddedUtc { get; }
     public long SizeBytes => Source.PayloadLength;
 
@@ -111,6 +142,7 @@ public sealed class LibraryItem : INotifyPropertyChanged
             var bitmap = new BitmapImage();
             bitmap.BeginInit();
             bitmap.CacheOption = BitmapCacheOption.OnLoad;
+            bitmap.DecodePixelWidth = 320; // cards are 248 wide; a bit extra for high-DPI screens
             bitmap.StreamSource = new MemoryStream(bytes, writable: false);
             bitmap.EndInit();
             bitmap.Freeze(); // safe to build on a background thread and hand to the UI

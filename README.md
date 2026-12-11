@@ -4,7 +4,7 @@ A portable, private media player and file viewer for Windows. Player Po stores y
 
 It runs from a single folder with nothing to install: no .NET runtime, no VLC, no codecs.
 
-> **Status:** working, under active development. Version 0.5.
+> **Status:** working, under active development. Version 0.6.
 
 ---
 
@@ -44,6 +44,9 @@ It runs from a single folder with nothing to install: no .NET runtime, no VLC, n
 - **Library tools:** collections, playlists, Continue watching, sorting, search, tick-box multi-select, and bulk export or delete.
 - **A hidden private space** behind a secret key sequence and a PIN, with no visible trace in the app while it's locked, plus a **panic key** that hides everything in one press.
 - **9 themes,** including three based on editorial and poster style guides, plus your own themes in JSON.
+- **Fast at any size:** only the cards on screen are built, and thumbnails are decoded only when shown, so libraries of tens of thousands of items open and scroll instantly.
+- **Previews everywhere:** resting the pointer on a video card plays a strip of frames from it; hovering over the seek bar shows the frame at that point.
+- **One-file vault backup** and a merge-only restore.
 - **Portable:** one folder with `PlayerPo.exe` and `libmpv-2.dll`. Copy it anywhere and your vault comes with it.
 
 ---
@@ -136,7 +139,7 @@ The main window has three parts: a **sidebar**, the **library grid**, and a **st
 **Top bar**
 - **Type filters:** All, Videos, Images, Audio, Docs.
 - **Search:** matches item names.
-- **⋯ menu:** Themes, Generate missing thumbnails, Open vault folder.
+- **⋯ menu:** Themes, Hover previews on/off, Keyboard shortcuts, Back up vault, Restore from backup, Generate missing thumbnails, Open vault folder.
 - **Import files:** you can also drop files or whole folders anywhere on the window. Importing while a collection or playlist is open adds the new items to it too.
 
 **View header**
@@ -149,6 +152,7 @@ The main window has three parts: a **sidebar**, the **library grid**, and a **st
 - A thin bar under the thumbnail shows how far you've watched.
 - The **☆ star** in the top-right corner (shown on hover, always shown once starred) adds or removes a favourite. **S** does the same for the selected cards.
 - Double-click a card, or press Enter, to open it.
+- **Hover preview:** rest the pointer on a video card for a moment and it cycles through six frames from across the video. Frames are made in memory by a hidden mpv and kept for the 40 most recent videos only. Switch it off in **⋯ → Hover previews**.
 
 **Selecting several items**
 - Tick the **round box** in a card's top-left corner. It appears when you hover over a card. Clicking it adds the card to the selection without losing the others.
@@ -184,6 +188,8 @@ Double-click a video or audio card to play it.
 - Wheel: volume
 
 **Fullscreen:** the control bar floats over the video and, together with the mouse pointer, hides after 2.5 seconds without movement. Moving the mouse brings them back.
+
+**Seek bar preview:** hovering over the seek bar shows the frame and time under the pointer, from a second, hidden, paused mpv on the same file. Audio files show the time only.
 
 **Resume:** reopening a video continues where you stopped (for items longer than one minute). Press **0** to start over.
 
@@ -285,6 +291,8 @@ A theme sets colours, the interface and heading fonts, and the corner shape of c
 
 ## Keyboard shortcuts
 
+Press **?** or **F1** on any screen for a cheat sheet, with the current screen's keys shown first. It's also in **⋯ → Keyboard shortcuts**.
+
 ### Library
 
 | Key | Action |
@@ -369,7 +377,15 @@ Everything sits next to the exe. Nothing goes to AppData, the registry or temp f
 
 When developing with `dotnet run`, "next to the exe" means `bin\Debug\net8.0-windows10.0.19041.0\win-x64\`.
 
-**Backing up:** copy the `Vault` folder and `PlayerPo.settings.json`. The vault is the only copy of anything whose original you've deleted, so back it up somewhere safe. The backup stays scrambled.
+**Backing up:** **⋯ → Back up vault…** writes one `.ppbackup` file. It's a ZIP holding the vault files exactly as they are, so everything inside stays scrambled, plus `library.idx` and the settings file. Nothing is compressed (media doesn't shrink) and files over 4 GB are fine. The backup must go outside the vault folder.
+
+**Restoring:** **⋯ → Restore from backup…** merges a backup into the current vault and never overwrites or deletes anything:
+- Items already in the vault are skipped; missing ones are copied in.
+- Collections and playlists are joined by name, and private and favourite marks are added.
+- The backup's PIN and secret code are only used if this vault has none yet, so restored private items stay protected.
+- Resume points are added where missing.
+
+You can still back up by hand by copying the `Vault` folder and `PlayerPo.settings.json`. The vault is the only copy of anything whose original you've deleted, so back it up somewhere safe. The backup stays scrambled.
 
 **Git:** `.gitignore` excludes `bin/`, `obj/`, `publish/`, `Vault/`, `*.protienpo`, `library.idx`, `PlayerPo.settings.json` and custom theme files, so personal data never ends up in the repository.
 
@@ -485,6 +501,8 @@ Core/
   ProtienpoPayloadStream.cs   seekable read-only Stream that un-scrambles on read
   Vault.cs                    the Vault folder: load, import, rename, thumbnail, export, delete
   Thumbnailer.cs              picks WPF / mpv / PDF thumbnailing per type
+  VaultBackup.cs              .ppbackup create / merge-restore
+  Mpv/FramePreviewer.cs       hidden paused mpv for seek bar previews (newest request wins)
   Fingerprint.cs              size + sampled SHA-256 for duplicate detection
   LibraryIndex.cs             collections, playlists, private items, PIN + code hashes (library.idx)
   AppSettings.cs              PlayerPo.settings.json
@@ -495,7 +513,9 @@ Core/
   Pdf/PdfThumbnailer.cs       first-page thumbnail via Windows.Data.Pdf
 
 UI/
-  LibraryItem.cs              card model: thumbnail, labels, progress
+  LibraryItem.cs              card model: lazy thumbnail, preview frame, labels, progress, favourite
+  VirtualizingWrapPanel.cs    grid panel that only creates the cards on screen
+  ShortcutsDialog.cs          keyboard cheat sheet (? / F1)
   PlayerView.xaml(.cs)        player screen, control bar, settings panel, shortcuts, resume
   VideoHost.cs                native child window mpv renders into
   VideoOverlay.cs             transparent window over the video (clicks, floating controls)
@@ -604,12 +624,11 @@ Ideas being considered, roughly in priority order:
 
 - **Real encryption** for the private space (AES with a key made from the PIN, still streaming and seekable)
 - **Block screenshots and screen sharing** of the window; hide taskbar and Alt+Tab previews
-- **Seek bar frame preview** on hover
 - Tags, star ratings and smart collections
 - Subtitles stored inside the vault alongside their video
 - Picture-in-picture mini-player
-- Encrypted vault backup and restore, and a vault health check
-- A virtualized grid for very large libraries, hover previews and import cancel
+- Password-protected backups and a vault health check
+- Import cancel
 
 ---
 

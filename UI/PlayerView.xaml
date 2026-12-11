@@ -41,7 +41,8 @@
                     <Slider x:Name="SeekSlider" Grid.Column="1" Style="{StaticResource MediaSlider}"
                             Minimum="0" Maximum="1" Margin="8,0"
                             ValueChanged="Seek_ValueChanged"
-                            Thumb.DragStarted="Seek_DragStarted" Thumb.DragCompleted="Seek_DragCompleted"/>
+                            Thumb.DragStarted="Seek_DragStarted" Thumb.DragCompleted="Seek_DragCompleted"
+                            MouseMove="Seek_MouseMove" MouseLeave="Seek_MouseLeave"/>
                     <TextBlock x:Name="DurationText" Grid.Column="2" Text="0:00" Width="64" FontSize="12" TextAlignment="Right"
                                Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center" Cursor="Hand"
                                ToolTip="Click: total / remaining time" MouseLeftButtonDown="Duration_Click"/>
@@ -95,6 +96,22 @@
                 </Grid>
             </StackPanel>
         </Border>
+
+        <!-- Seek bar preview: frame + time above the pointer -->
+        <Popup x:Name="SeekPreview" PlacementTarget="{Binding ElementName=SeekSlider}" Placement="Relative"
+               AllowsTransparency="True" IsHitTestVisible="False" StaysOpen="True">
+            <Border Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1"
+                    CornerRadius="{DynamicResource CardRadius}" Padding="4">
+                <StackPanel>
+                    <Border x:Name="SeekPreviewFrameBox" Width="256" Height="144" Background="Black"
+                            CornerRadius="{DynamicResource CardTopRadius}" ClipToBounds="True">
+                        <Image x:Name="SeekPreviewImage" Stretch="Uniform"/>
+                    </Border>
+                    <TextBlock x:Name="SeekPreviewTime" HorizontalAlignment="Center" Margin="0,4,0,1" FontSize="12"
+                               FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}"/>
+                </StackPanel>
+            </Border>
+        </Popup>
 
         <!-- Settings panel. A Popup is its own window, so it can sit on top of the video. -->
         <Popup x:Name="Flyout" PlacementTarget="{Binding ElementName=SettingsButton}" Placement="Top"

@@ -423,6 +423,12 @@
                             <ImageBrush ImageSource="{Binding Thumbnail}" Stretch="UniformToFill"/>
                         </Border.Background>
                     </Border>
+                    <!-- Hover preview frames (transparent when there's no preview) -->
+                    <Border CornerRadius="{DynamicResource CardTopRadius}">
+                        <Border.Background>
+                            <ImageBrush ImageSource="{Binding PreviewFrame}" Stretch="UniformToFill"/>
+                        </Border.Background>
+                    </Border>
                     <Border Background="{DynamicResource BadgeBrush}" CornerRadius="4" Padding="6,2"
                             Margin="8" HorizontalAlignment="Left" VerticalAlignment="Bottom">
                         <TextBlock Text="{Binding KindLabel}" FontSize="10" FontWeight="SemiBold" Foreground="White"/>
@@ -496,12 +502,15 @@
         <Setter Property="SelectionMode" Value="Single"/>
         <Setter Property="Foreground" Value="{DynamicResource TextBrush}"/>
         <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled"/>
+        <Setter Property="ScrollViewer.CanContentScroll" Value="True"/>
+        <Setter Property="VirtualizingPanel.IsVirtualizing" Value="True"/>
         <Setter Property="ItemTemplate" Value="{StaticResource CardTemplate}"/>
         <Setter Property="ItemContainerStyle" Value="{StaticResource CardContainer}"/>
         <Setter Property="ItemsPanel">
             <Setter.Value>
+                <!-- Only the cards on screen exist (UI/VirtualizingWrapPanel.cs) -->
                 <ItemsPanelTemplate>
-                    <WrapPanel/>
+                    <ui:VirtualizingWrapPanel/>
                 </ItemsPanelTemplate>
             </Setter.Value>
         </Setter>

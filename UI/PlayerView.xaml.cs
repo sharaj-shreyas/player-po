@@ -44,6 +44,7 @@ public partial class PlayerView : UserControl
 
     private readonly DispatcherTimer _timer;
     private MpvPlayer? _player;
+    private FramePreviewer? _previewer;
     private ProtienpoFile? _current;
     private bool _dragging;
     private bool _updating;
@@ -126,6 +127,19 @@ public partial class PlayerView : UserControl
         if (Settings.RememberPosition && Settings.Positions.TryGetValue(KeyOf(file), out double saved))
             resume = saved;
 
+        // Seek bar previews: a second, hidden, paused mpv on the same file (videos only).
+        _previewer?.Dispose();
+        _previewer = null;
+        SeekPreviewImage.Source = null;
+        if (file.Kind == MediaKind.Video)
+        {
+            _previewer = new FramePreviewer(ProtienpoProtocol.UrlFor(file));
+            _previewer.FrameReady += (_, frame) => Dispatcher.InvokeAsync(() =>
+            {
+                if (SeekPreview.IsOpen) SeekPreviewImage.Source = frame;
+            });
+        }
+
         _player!.SetProperty("start", resume > 0 ? MpvPlayer.Num(resume) : "none");
         _player.SetProperty("loop-file", loop ? "inf" : "no");
         _player.Load(ProtienpoProtocol.UrlFor(file));
@@ -154,6 +168,9 @@ public partial class PlayerView : UserControl
         _hideTimer.Stop();
         _clickTimer.Stop();
         Flyout.IsOpen = false;
+        SeekPreview.IsOpen = false;
+        _previewer?.Dispose();
+        _previewer = null;
         _player?.Stop();
         _current = null;
         _overlay?.Hide();
@@ -166,6 +183,8 @@ public partial class PlayerView : UserControl
         _timer.Stop();
         _overlay?.Close();
         _overlay = null;
+        _previewer?.Dispose();
+        _previewer = null;
         _player?.Dispose();
         _player = null;
     }
@@ -369,6 +388,35 @@ public partial class PlayerView : UserControl
     }
 
     private void Seek_DragStarted(object sender, DragStartedEventArgs e) => _dragging = true;
+
+    private DateTime _lastPreviewRequest;
+
+    /// <summary>Hovering the seek bar shows the frame and time under the pointer.</summary>
+    private void Seek_MouseMove(object sender, MouseEventArgs e)
+    {
+        if (_player is null || _player.Duration <= 0) return;
+
+        double x = Math.Clamp(e.GetPosition(SeekSlider).X, 0, SeekSlider.ActualWidth);
+        double time = SeekSlider.ActualWidth > 0 ? x / SeekSlider.ActualWidth * _player.Duration : 0;
+
+        bool hasPicture = _previewer is not null;
+        SeekPreviewFrameBox.Visibility = hasPicture ? Visibility.Visible : Visibility.Collapsed;
+        SeekPreviewTime.Text = FormatTime(time);
+
+        double popupWidth = hasPicture ? 266 : 60;
+        SeekPreview.HorizontalOffset = x - popupWidth / 2;
+        SeekPreview.VerticalOffset = -(hasPicture ? 182 : 34) - 6;
+        SeekPreview.IsOpen = true;
+
+        // A few requests a second is plenty; the previewer only serves the newest anyway.
+        if (hasPicture && (DateTime.UtcNow - _lastPreviewRequest).TotalMilliseconds > 60)
+        {
+            _lastPreviewRequest = DateTime.UtcNow;
+            _previewer!.Request(time);
+        }
+    }
+
+    private void Seek_MouseLeave(object sender, MouseEventArgs e) => SeekPreview.IsOpen = false;
 
     private void Seek_DragCompleted(object sender, DragCompletedEventArgs e)
     {

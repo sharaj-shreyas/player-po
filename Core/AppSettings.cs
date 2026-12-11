@@ -8,7 +8,7 @@ namespace PlayerPo.Core;
 /// </summary>
 public sealed class AppSettings
 {
-    private static readonly string FilePath = Path.Combine(AppContext.BaseDirectory, "PlayerPo.settings.json");
+    public static readonly string FilePath = Path.Combine(AppContext.BaseDirectory, "PlayerPo.settings.json");
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
 
     public double Volume { get; set; } = 100;
@@ -32,6 +32,7 @@ public sealed class AppSettings
     public string Theme { get; set; } = "Midnight";
     public string SortMode { get; set; } = "Name";
     public bool SortDescending { get; set; }
+    public bool HoverPreviews { get; set; } = true;
 
     public static AppSettings Load()
     {

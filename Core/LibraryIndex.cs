@@ -75,6 +75,62 @@ public sealed class LibraryIndex
         return index;
     }
 
+    /// <summary>Reads an index from its scrambled file bytes (e.g. from a backup). Null if unreadable.</summary>
+    public static LibraryIndex? FromBytes(byte[] scrambled)
+    {
+        try
+        {
+            byte[] data = (byte[])scrambled.Clone();
+            SeekableCipher.Transform(SeekableCipher.PayloadKey(IndexSeed), 0, data);
+            var index = JsonSerializer.Deserialize<LibraryIndex>(data);
+            if (index is null) return null;
+            index.Collections ??= new();
+            index.Playlists ??= new();
+            index.Hidden ??= new();
+            index.Favorites ??= new();
+            index.Fingerprints ??= new();
+            return index;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Adds what another index knows (from a backup) without removing anything here: collections and
+    /// playlists are joined by name, private / favourite marks are added, and the PIN and secret code are
+    /// only taken over if this vault doesn't have its own yet (so restored private items stay protected).
+    /// </summary>
+    public void MergeFrom(LibraryIndex other)
+    {
+        foreach (var list in other.Collections)
+        {
+            var mine = Ensure(Collections, list.Name);
+            foreach (string id in list.Items) if (!mine.Items.Contains(id)) mine.Items.Add(id);
+        }
+        foreach (var list in other.Playlists)
+        {
+            var mine = Ensure(Playlists, list.Name);
+            foreach (string id in list.Items) if (!mine.Items.Contains(id)) mine.Items.Add(id);
+        }
+        Hidden.UnionWith(other.Hidden);
+        Favorites.UnionWith(other.Favorites);
+        foreach (var (id, fingerprint) in other.Fingerprints) Fingerprints.TryAdd(id, fingerprint);
+
+        if (!HasPin && other.HasPin)
+        {
+            PinSalt = other.PinSalt;
+            PinHash = other.PinHash;
+        }
+        if (!HasCustomCode && other.HasCustomCode)
+        {
+            CodeSalt = other.CodeSalt;
+            CodeHash = other.CodeHash;
+            CodeLength = other.CodeLength;
+        }
+    }
+
     public void Save()
     {
         byte[] data = JsonSerializer.SerializeToUtf8Bytes(this, JsonOptions);
